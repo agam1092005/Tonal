@@ -1,393 +1,243 @@
-# Tonal MVP Backend
+# Tonal AI
 
-Production-grade real-time cross-language communication platform backend built with Django, ASGI, and WebSockets.
+**Real-time, guardrail-protected cross-language communication for global client, sales, and support calls.**
 
-## Features
+Tonal AI is a production-grade voice translation platform built for high-stakes conversations where language barriers and unvetted translations carry real business risk. Deployed initially as a participant-side Chrome extension (Manifest V3 via `chrome.tabCapture`—no meeting bot required) backed by a hardened, Dockerized cloud backend, Tonal AI translates speech in real time while preserving natural tone, intent, and organizational policy.
 
-- **Real-time WebSocket Support**: Django Channels + Redis for bidirectional streaming
-- **JWT Authentication**: Secure token-based authentication with refresh tokens
-- **User Management**: Registration, login, profile management
-- **Voice Profile Management**: Upload voice samples for speaker embedding extraction
-- **Guardrail Settings**: User-toggleable settings for sensitive data, register, and profanity controls
-- **Async Task Queue**: Celery for background processing
-- **Production-Ready**: Docker, CI/CD, health checks, logging
+> **MVP Scope:** English ↔ Hindi on Google Meet (local preview in v1), with a roadmap expanding to web Teams/Zoom, Japanese/multi-language pairs, native desktop, and virtual microphone injection (v1.1).
 
-## Prerequisites
+---
 
-- **Docker & Docker Compose** (recommended)
-- **Python 3.11+** (for local development)
-- **PostgreSQL 14+**
-- **Redis 7+**
+## Why Tonal AI
 
-## Quick Start (Docker)
+Generic live translators optimize for speed at the expense of accuracy, compliance, and tone. Tonal AI adds a **configurable, policy-driven AI guardrail engine with human-in-the-loop (HITL) controls** directly inside the streaming pipeline:
 
-1. **Clone the repository**
-   ```bash
-   git clone <repo-url>
-   cd Tonal
-   ```
+- **Sensitive Data Holds (Deterministic + HITL):** Detects phone numbers, emails, SSNs, credit cards, prices, and long numeric sequences before TTS output—pausing synthesis for human review and approval rather than leaking unverified data.
+- **Register & Tone Control:** User-toggleable formal vs. informal phrasing (e.g., polite honorifics / Hindi `आप` / Japanese keigo vs. casual phrasing) tailored per call.
+- **Profanity & Abuse Sanitization:** Multilingual lexicon detection (English + Hindi/Hinglish) with optional LLM rewrite hooks that neutralize hostile phrasing while preserving core intent.
+- **Low-Confidence Holds (Planned):** Flags noisy or code-switched segments instead of speaking hallucinated output.
+- **Approval-Gated Post-Call Workflows:** Generates structured JSON meeting notes (transcript, key decisions, follow-ups) with a **PII-masked guardrail audit trail**. Nothing leaves the platform automatically—users review and approve before one-click Notion sync (with optional Gmail follow-up drafts and future CRM/deal-intelligence automation).
 
-2. **Create environment file**
-   ```bash
-   cp .env.example .env
-   # Edit .env with your configuration
-   ```
+---
 
-3. **Start services**
-   ```bash
-   docker-compose up -d
-   ```
+## Architecture Overview
 
-4. **Run migrations**
-   ```bash
-   docker-compose exec backend python manage.py migrate
-   ```
-
-5. **Create superuser (optional)**
-   ```bash
-   docker-compose exec backend python manage.py createsuperuser
-   ```
-
-6. **Access the application**
-   - Backend API: http://localhost:8000/api/
-   - Health check: http://localhost:8000/api/health/
-   - Admin panel: http://localhost:8000/admin/
-
-## API Endpoints
-
-### Authentication
-
-**Register**
-```bash
-POST /api/auth/register
-Content-Type: application/json
-
-{
-  "email": "user@example.com",
-  "username": "username",
-  "password": "password123"
-}
+```
+Chrome Extension (Manifest V3)
+  └─ chrome.tabCapture → 16-bit PCM (16kHz) → WebSocket (TLS)
+                                               │
+                                    Nginx Reverse Proxy
+                               (Blue-Green Zero-Downtime Switch)
+                                   ┌───────────┴───────────┐
+                             backend-blue            backend-green
+                            (Uvicorn ASGI)          (Uvicorn ASGI)
+                                   └───────────┬───────────┘
+         ┌─────────────────────────────────────┼─────────────────────────────────────┐
+         │                                     │                                     │
+   Streaming Pipeline (Live)          Data & Messaging Layer              Async Jobs (Celery)
+   • ASR (AWS Transcribe - Phase 3)   • PostgreSQL 14 (persistent store)  • Speaker embedding extraction
+   • Translation (AWS + Redis cache   • Redis 7 (Channels, cache, broker) • Meeting note generation (Phase 4)
+     + OPUS MT fallback)              • S3 / encrypted media storage      • Notion sync w/ PII masking (Phase 4)
+   • Guardrails (Sensitive, Register,
+     Multilingual Profanity)
+   • TTS (Google Cloud Neural2,
+     LINEAR16 streaming)
 ```
 
-**Login**
-```bash
-POST /api/auth/login
-Content-Type: application/json
+For full system diagrams, WebSocket protocol specs, and database schema, see [ARCHITECTURE.md](ARCHITECTURE.md), [PLAN.md](PLAN.md), and [TECH_STACK.md](TECH_STACK.md).
 
-{
-  "email": "user@example.com",
-  "password": "password123"
-}
+---
 
-Response:
-{
-  "access": "eyJ0eXAiOiJKV1QiLCJhbGc...",
-  "refresh": "eyJ0eXAiOiJKV1QiLCJhbGc..."
-}
-```
+## Delivery Status
 
-**Refresh Token**
-```bash
-POST /api/auth/refresh
-Content-Type: application/json
+| Phase | Scope | Status |
+|---|---|---|
+| **Phase 1 — Foundation** | Django 4.2 + ASGI/Uvicorn + Channels + Redis, PostgreSQL models & migrations, JWT auth, Docker Compose, GitHub Actions CI/CD, live `/api/health/` DB+Redis ping | Complete |
+| **Phase 2 — Core Services** | Translation service (AWS Translate + Redis cache + OPUS MT fallback), Guardrail engine (sensitive holds, register, EN/HI profanity), Google Cloud TTS streaming, speaker embedding service + Celery task wiring, Blue-Green Docker deployment | Complete |
+| **Phase 3 — Extension & Real-Time** | Chrome Extension (Manifest V3, `chrome.tabCapture`, WebSocket client), AWS Transcribe streaming ASR, end-to-end live pipeline | Next |
+| **Phase 4 — Post-Call & Observability** | Session notes extraction, approval-gated UI, Notion sync w/ PII masking, stage-by-stage latency/cost/error telemetry | Planned |
+| **Phase 5 — Quality & Production** | 50+ case evaluation benchmark, integration/load testing, AWS production hardening | Planned |
 
-{
-  "refresh": "eyJ0eXAiOiJKV1QiLCJhbGc..."
-}
+Track task-level progress in [TASKS.md](TASKS.md).
 
-Response:
-{
-  "access": "eyJ0eXAiOiJKV1QiLCJhbGc..."
-}
-```
+---
 
-### User Profile
+## Engineering Standards
 
-**Get Current User**
-```bash
-GET /api/users/me
-Authorization: Bearer <access_token>
+- **Latency- & Cost-Optimized Routing:** Fast deterministic regex/lexicon pre-checks, 30-day Redis translation caching, and selective model fallbacks instead of single bloated LLM prompts.
+- **Resilience:** Retries with bounded timeouts, graceful fallbacks (`AWS Translate → OPUS MT → original text`, `LLM rewriter → lexicon censor`), and live dependency health checks (`/api/health/` returns `503` if PostgreSQL or Redis fails).
+- **Security:** JWT authentication (15-min access / 7-day refresh), Django `authenticate()` hooks, sanitized file uploads (`os.path.basename()`), strict CORS parsing, non-committed secrets (`.env`), and PII masking prior to external sync.
+- **Zero-Downtime Operations:** Blue-Green Docker deployment behind Nginx with health-check gating, one-off expand-and-contract migrations, and instant rollback.
+- **CI/CD Quality Gates:** GitHub Actions runs `flake8`, `black --check`, Django migrations, unit/integration tests against PostgreSQL 14 & Redis 7, and conditional Docker Hub image publishing on `main` (Node.js 24 actions).
+- **Slim Core Images:** Heavy ML dependencies (`torch`, `transformers`, `librosa`) are isolated in `backend/requirements-ml.txt` so the core API container stays lightweight and fast to deploy.
 
-Response:
-{
-  "id": 1,
-  "email": "user@example.com",
-  "username": "username",
-  "created_at": "2024-01-01T00:00:00Z"
-}
-```
+---
 
-**Get Guardrail Settings**
-```bash
-GET /api/users/guardrails
-Authorization: Bearer <access_token>
+## Quick Start (Local Development)
 
-Response:
-{
-  "sensitive_data_enabled": true,
-  "register_enabled": true,
-  "profanity_enabled": true,
-  "hold_timeout_seconds": 30
-}
-```
+### Prerequisites
+- Docker & Docker Compose
+- Python 3.11+ (for running without Docker)
+- PostgreSQL 14+ & Redis 7+ (included in Docker Compose)
 
-**Update Guardrail Settings**
-```bash
-POST /api/users/guardrails
-Authorization: Bearer <access_token>
-Content-Type: application/json
-
-{
-  "profanity_enabled": false,
-  "hold_timeout_seconds": 60
-}
-```
-
-**Upload Voice Sample**
-```bash
-POST /api/users/voice-sample
-Authorization: Bearer <access_token>
-Content-Type: multipart/form-data
-
-audio_file: <file>
-
-Response:
-{
-  "status": "uploaded",
-  "path": "/app/media/voice_samples/1/sample.wav"
-}
-```
-
-### Health Check
+### Option 1: Docker Compose
 
 ```bash
-GET /api/health/
+git clone https://github.com/agam1092005/Tonal.git
+cd Tonal
+cp .env.example .env
+# Edit .env with your local values
 
-Response:
-{
-  "status": "ok",
-  "service": "tonal-backend"
-}
+docker compose up -d
+docker compose exec backend python manage.py migrate
+docker compose exec backend python manage.py createsuperuser  # optional
 ```
 
-## Local Development (Without Docker)
+Services:
+- API: `http://localhost:8000/api/`
+- Health check: `http://localhost:8000/api/health/`
+- Admin: `http://localhost:8000/admin/`
 
-1. **Create virtual environment**
-   ```bash
-   python3.11 -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
+### Option 2: Local Python Environment
 
-2. **Install dependencies**
-   ```bash
-   cd backend
-   pip install -r requirements.txt
-   ```
+```bash
+python3.11 -m venv backend/.venv
+source backend/.venv/bin/activate
+pip install -r backend/requirements.txt
+# Optional for local speaker embeddings / OPUS MT fallback:
+# pip install -r backend/requirements-ml.txt
 
-3. **Set up PostgreSQL and Redis**
-   ```bash
-   # Install PostgreSQL and Redis locally, or use Docker:
-   docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=tonal_password -e POSTGRES_DB=tonal postgres:14
-   docker run -d -p 6379:6379 redis:7
-   ```
+cd backend
+python manage.py migrate
+uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --reload
+```
 
-4. **Configure environment**
-   ```bash
-   cp .env.example .env
-   # Edit .env with local database settings
-   ```
+In a second terminal (optional, for async voice embedding tasks):
 
-5. **Run migrations**
-   ```bash
-   python manage.py migrate
-   ```
-
-6. **Create superuser**
-   ```bash
-   python manage.py createsuperuser
-   ```
-
-7. **Run development server**
-   ```bash
-   # Terminal 1: Django server
-   uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --reload
-   
-   # Terminal 2: Celery worker
-   celery -A config worker -l info
-   ```
-
-## Running Tests
-
-**All tests**
 ```bash
 cd backend
-python manage.py test
+celery -A config worker -l info
 ```
 
-**With coverage**
-```bash
-coverage run --source='.' manage.py test
-coverage report
-```
+---
 
-**Specific test module**
-```bash
-python manage.py test api.tests.AuthenticationTests
-```
+## Production Deployment (Blue-Green Docker)
 
-## Project Structure
-
-```
-Tonal/
-├── backend/
-│   ├── config/            # Django settings and ASGI config
-│   │   ├── __init__.py
-│   │   ├── settings.py
-│   │   ├── urls.py
-│   │   ├── asgi.py
-│   │   ├── wsgi.py
-│   │   ├── celery.py
-│   │   ├── routing.py     # WebSocket routing
-│   │   └── consumers.py   # WebSocket consumers
-│   ├── core/              # User and core models
-│   │   ├── models.py      # User, VoiceProfile, GuardrailSettings
-│   │   ├── admin.py
-│   │   └── apps.py
-│   ├── calls/             # Call session models
-│   │   ├── models.py      # Call, Transcription, GuardrailAction, MeetingNote
-│   │   ├── tasks.py       # Celery tasks
-│   │   └── apps.py
-│   ├── api/               # REST API endpoints
-│   │   ├── views.py
-│   │   ├── serializers.py
-│   │   ├── urls.py
-│   │   ├── tests.py
-│   │   └── apps.py
-│   ├── manage.py
-│   └── requirements.txt
-├── .github/
-│   └── workflows/
-│       └── ci.yml         # GitHub Actions CI/CD
-├── Dockerfile
-├── docker-compose.yml
-├── .env.example
-├── .gitignore
-├── .dockerignore
-└── README.md
-```
-
-## Technology Stack
-
-- **Backend Framework**: Django 4.2 + Django REST Framework
-- **ASGI Server**: Uvicorn
-- **WebSocket**: Django Channels + Redis
-- **Database**: PostgreSQL 14
-- **Cache/Broker**: Redis 7
-- **Task Queue**: Celery
-- **Authentication**: JWT (djangorestframework-simplejwt)
-- **Containerization**: Docker + Docker Compose
-- **CI/CD**: GitHub Actions
-
-## Environment Variables
-
-See `.env.example` for all available environment variables.
-
-**Required:**
-- `SECRET_KEY`: Django secret key (generate with `python -c 'from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())'`)
-- `DATABASE_URL`: PostgreSQL connection string
-- `REDIS_URL`: Redis connection string
-
-**Optional:**
-- `DEBUG`: Enable debug mode (default: False)
-- `ALLOWED_HOSTS`: Comma-separated list of allowed hosts
-- `CORS_ALLOWED_ORIGINS`: Comma-separated list of allowed CORS origins
-
-## CI/CD Pipeline
-
-GitHub Actions workflow automatically:
-1. Runs linting (flake8, black)
-2. Runs migrations
-3. Runs tests
-4. Builds Docker image (on main branch)
-
-## Production Deployment
-
-1. **Set environment variables**
-   - Set `DEBUG=False`
-   - Use strong `SECRET_KEY`
-   - Configure `ALLOWED_HOSTS`
-   - Set `CORS_ALLOWED_ORIGINS`
-
-2. **Run migrations**
-   
-   **Important**: For production, run migrations as a separate one-time job before starting application containers, not on every container start. The docker-compose.yml runs migrations automatically for local development convenience, but this pattern should be avoided in production.
-   
-   ```bash
-   # Production: run once before deploy
-   docker-compose run --rm backend python manage.py migrate
-   
-   # Or for Kubernetes/ECS: use an init container or one-time job
-   ```
-
-3. **Collect static files**
-   ```bash
-   docker-compose exec backend python manage.py collectstatic --no-input
-   ```
-
-4. **Set up SSL/TLS**
-   - Use reverse proxy (nginx) with SSL certificate
-   - Or use AWS ALB with ACM certificate
-
-5. **Monitor health**
-   - Health check endpoint: `/api/health/` (verifies live PostgreSQL and Redis ping; returns `503` if degraded)
-   - Set up monitoring (CloudWatch, Datadog, etc.)
-
-### Blue-Green Zero-Downtime Deployment (Docker)
-
-Production uses two backend slots (`backend-blue` and `backend-green`) behind Nginx (`docker-compose.prod.yml`):
+Production runs two isolated backend slots (`backend-blue` and `backend-green`) behind Nginx (`docker-compose.prod.yml`) for zero-downtime releases and instant rollback:
 
 ```bash
-# First-time startup (starts on blue slot)
+# Initial startup (active slot: blue)
 docker compose -f docker-compose.prod.yml up -d db redis worker backend-blue nginx
 
-# Deploy a new release to the idle slot with health-check gating & zero-downtime switch
+# Zero-downtime release to the idle slot
 ./deploy/scripts/blue-green-deploy.sh
 
 # Instant rollback to the previous slot
 ./deploy/scripts/blue-green-deploy.sh --rollback
 ```
 
-How it works:
-1. Builds/pulls the new image for the idle slot (`blue` or `green`).
-2. Runs `python manage.py migrate --noinput` as a one-off job before switching traffic.
-3. Starts the idle slot and waits for `GET /api/health/` to succeed.
-4. Swaps `deploy/nginx/active-upstream.conf`, validates with `nginx -t`, and reloads Nginx (`nginx -s reload`).
-5. Refreshes the Celery worker and stops the previous slot (retained for fast rollback).
+How cutover works:
+1. Identifies the active slot (`blue` or `green`) from `deploy/nginx/active-upstream.conf`.
+2. Builds/pulls the new release image for the **idle** slot.
+3. Runs backward-compatible migrations once (`python manage.py migrate --noinput`).
+4. Starts the idle slot and gates cutover on `GET /api/health/` (live PostgreSQL + Redis ping).
+5. Swaps `active-upstream.conf`, validates with `nginx -t`, and runs `nginx -s reload`.
+6. Refreshes the Celery worker and stops the previous slot (retained for fast rollback).
 
-## Troubleshooting
+---
 
-**Docker containers won't start**
-- Check logs: `docker-compose logs -f backend`
-- Verify .env file exists and has correct values
-- Ensure ports 8000, 5432, 6379 are not in use
+## API Reference
 
-**Database connection errors**
-- Wait for PostgreSQL to be ready: `docker-compose exec db pg_isready`
-- Verify DATABASE_URL in .env matches docker-compose.yml
+All endpoints except `/api/health/`, `/api/auth/register`, `/api/auth/login`, and `/api/auth/refresh` require `Authorization: Bearer <access_token>`.
 
-**WebSocket connection fails**
-- Ensure Redis is running: `docker-compose exec redis redis-cli ping`
-- Check REDIS_URL in .env
+### System
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/health/` | Live dependency check (`db` + Redis `ping`); returns `200` when healthy or `503` when degraded |
 
-**Tests failing**
-- Run migrations: `python manage.py migrate`
-- Check test database connection
-- Verify all dependencies installed: `pip install -r requirements.txt`
+### Authentication & Profile
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/auth/register` | Register a new user (`email`, `username`, `password`); auto-provisions `VoiceProfile` and `GuardrailSettings` via Django signals |
+| `POST` | `/api/auth/login` | Authenticate and receive JWT `access` + `refresh` tokens |
+| `POST` | `/api/auth/refresh` | Exchange a valid `refresh` token for a new `access` token |
+| `GET` | `/api/users/me` | Retrieve current user profile |
+| `GET` / `POST` | `/api/users/guardrails` | Read or update per-user guardrail toggles (`sensitive_data_enabled`, `register_enabled`, `profanity_enabled`, `hold_timeout_seconds`) |
+| `POST` | `/api/users/voice-sample` | Upload a voice sample (`multipart/form-data`, sanitized filename) and enqueue async speaker embedding extraction |
+
+### Real-Time Pipeline Services (Phase 2)
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/translate` | Translate text (`text`, `source_lang`, `target_lang`); returns translation, `provider` (`cache`, `aws_translate`, `opus_mt`, `passthrough`), `cached`, and `latency_ms` |
+| `POST` | `/api/guardrails/check` | Evaluate text against the user's guardrail settings (`text`, optional `call_id`, optional `target_register`); logs `GuardrailAction` audit records when `call_id` is provided |
+| `POST` | `/api/guardrails/approve/<action_id>` | Human-in-the-loop approval for a held `GuardrailAction` owned by the authenticated user |
+| `POST` | `/api/tts` | Synthesize speech (`text`, `language` in `en-US`/`en-IN`/`hi-IN`, optional `use_user_voice`) and stream `audio/linear16` (16kHz PCM) chunks |
+
+---
+
+## Testing & Code Quality
+
+```bash
+cd backend
+
+# System & migration checks
+python manage.py check
+python manage.py makemigrations --check --dry-run
+
+# Run test suite (27 tests covering Phase 1 & Phase 2)
+DATABASE_URL="" MEDIA_ROOT=/tmp/tonal_media python manage.py test --verbosity=2
+
+# Lint & formatting (matches CI)
+flake8 core api calls config manage.py
+black --check --exclude migrations core api calls config manage.py
+```
+
+---
+
+## Repository Structure
+
+```
+Tonal/
+├── backend/
+│   ├── config/                # Django settings, ASGI/WSGI, Channels routing, Celery config
+│   ├── core/                  # Custom User, VoiceProfile, GuardrailSettings, post_save signals
+│   ├── calls/                 # Call, Transcription, GuardrailAction, MeetingNote models & tasks
+│   │   ├── services/          # Translation, Guardrail Engine, TTS, Speaker Embedding services
+│   │   └── tests.py           # Phase 2 service & endpoint tests
+│   ├── api/                   # DRF views, serializers, URL routing, Phase 1 tests
+│   ├── requirements.txt       # Slim runtime dependencies
+│   ├── requirements-ml.txt    # Optional ML dependencies (torch, transformers, librosa)
+│   ├── .flake8                # Flake8 config (Black-compatible)
+│   └── pyproject.toml         # Black formatting config
+├── deploy/
+│   ├── nginx/                 # Nginx reverse proxy & blue/green upstream configs
+│   └── scripts/               # Automated Blue-Green deploy & rollback script
+├── .github/workflows/ci.yml   # GitHub Actions CI/CD pipeline (Node.js 24 actions)
+├── Dockerfile                 # Multi-stage production backend image
+├── docker-compose.yml         # Local development stack
+├── docker-compose.prod.yml    # Production Blue-Green deployment stack
+├── ARCHITECTURE.md            # System architecture, schema, WebSocket protocol, Blue-Green design
+├── PLAN.md                    # Product plan, decisions, risk matrix, roadmap
+├── TECH_STACK.md              # Frontend, backend, infra, and external service specs
+└── TASKS.md                   # Detailed 16-task implementation tracker
+```
+
+---
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and configure:
+
+- **Core (required):** `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`
+- **Security:** `DEBUG` (`False` in production), `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`
+- **Docker Compose DB helpers:** `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`
+- **External APIs:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `GOOGLE_CLOUD_TTS_API_KEY`, `NOTION_API_TOKEN`
+- **CI Docker Hub Publishing (GitHub Secrets):** `DOCKER_USERNAME`, `DOCKER_PASSWORD`
+
+Never commit `.env` files, API keys, or service credentials.
+
+---
 
 ## License
 
-[Your License Here]
-
-## Contributing
-
-[Your Contributing Guidelines Here]
+Proprietary — © Tonal AI. All rights reserved.
