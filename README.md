@@ -44,7 +44,7 @@ Chrome Extension (Manifest V3)
      LINEAR16 streaming)
 ```
 
-For full system diagrams, WebSocket protocol specs, and database schema, see [ARCHITECTURE.md](ARCHITECTURE.md), [PLAN.md](PLAN.md), and [TECH_STACK.md](TECH_STACK.md).
+For full system diagrams, WebSocket protocol specs, and database schema, see [ARCHITECTURE.md](docs/ARCHITECTURE.md), [PLAN.md](docs/PLAN.md), and [TECH_STACK.md](docs/TECH_STACK.md).
 
 ---
 
@@ -58,7 +58,7 @@ For full system diagrams, WebSocket protocol specs, and database schema, see [AR
 | **Phase 4 — Post-Call & Observability** | Session notes extraction, approval-gated UI, Notion sync w/ PII masking, stage-by-stage latency/cost/error telemetry (`/api/metrics/`, optional JSON logs) | Complete |
 | **Phase 5 — Quality & Production** | 50+ case evaluation benchmark, integration/load testing, AWS production hardening | Next |
 
-Track task-level progress in [TASKS.md](TASKS.md).
+Track task-level progress in [TASKS.md](docs/TASKS.md).
 
 ---
 
@@ -244,14 +244,15 @@ Tonal/
 ├── deploy/
 │   ├── nginx/                 # Nginx reverse proxy & blue/green upstream configs
 │   └── scripts/               # Automated Blue-Green deploy & rollback script
+├── docs/                      # Architecture, roadmap, stack specs & task tracker
+│   ├── ARCHITECTURE.md        # System architecture, schema, WebSocket protocol, Blue-Green design
+│   ├── PLAN.md                # Product plan, decisions, risk matrix, roadmap
+│   ├── TECH_STACK.md          # Frontend, backend, infra, and external service specs
+│   └── TASKS.md               # Detailed 16-task implementation tracker
 ├── .github/workflows/ci.yml   # GitHub Actions CI/CD pipeline (Node.js 24 actions)
 ├── Dockerfile                 # Multi-stage production backend image
 ├── docker-compose.yml         # Local development stack
-├── docker-compose.prod.yml    # Production Blue-Green deployment stack
-├── ARCHITECTURE.md            # System architecture, schema, WebSocket protocol, Blue-Green design
-├── PLAN.md                    # Product plan, decisions, risk matrix, roadmap
-├── TECH_STACK.md              # Frontend, backend, infra, and external service specs
-└── TASKS.md                   # Detailed 16-task implementation tracker
+└── docker-compose.prod.yml    # Production Blue-Green deployment stack
 ```
 
 ---
