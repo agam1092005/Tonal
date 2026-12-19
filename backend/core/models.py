@@ -5,14 +5,29 @@ from django.db import models
 
 
 class User(AbstractUser):
-    """Custom user model with email as primary identifier."""
+    """Custom user model with email as primary identifier and RBAC role."""
+
+    ROLE_CHOICES = [
+        ("owner", "Owner"),
+        ("admin", "Admin"),
+        ("reviewer", "Reviewer"),
+        ("operator", "Operator"),
+        ("viewer", "Viewer"),
+    ]
 
     email = models.EmailField(unique=True)
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default="operator")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
+
+    @property
+    def effective_role(self) -> str:
+        if self.is_superuser:
+            return "owner"
+        return self.role or "operator"
 
     def __str__(self):
         return self.email

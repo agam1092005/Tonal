@@ -2,7 +2,7 @@
 
 from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
-from . import views
+from . import admin_views, views
 
 urlpatterns = [
     path("health/", views.HealthCheckView.as_view(), name="health"),
@@ -26,4 +26,15 @@ urlpatterns = [
     path("calls/<uuid:call_id>/notes", views.CallNotesView.as_view(), name="call_notes"),
     path("calls/<uuid:call_id>/sync-notion", views.CallSyncNotionView.as_view(), name="call_sync_notion"),
     path("metrics/", views.MetricsView.as_view(), name="metrics"),
+    path("admin/overview/", admin_views.AdminOverviewView.as_view(), name="admin_overview"),
+    path("admin/users/", admin_views.AdminUsersView.as_view(), name="admin_users"),
+    path("admin/users/<int:user_id>/role/", admin_views.AdminUserRoleUpdateView.as_view(), name="admin_user_role"),
+    path("admin/rbac/matrix/", admin_views.AdminRBACMatrixView.as_view(), name="admin_rbac_matrix"),
+    path("admin/audit-logs/", admin_views.AdminAuditLogsView.as_view(), name="admin_audit_logs"),
+    path("admin/calls/", admin_views.AdminCallsView.as_view(), name="admin_calls"),
+    path(
+        "admin/guardrails/approve/<int:action_id>/",
+        admin_views.AdminGuardrailDecisionView.as_view(),
+        name="admin_guardrail_approve",
+    ),
 ]

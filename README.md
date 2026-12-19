@@ -183,6 +183,17 @@ All endpoints except `/api/health/`, `/api/auth/register`, `/api/auth/login`, an
 | `POST` | `/api/calls/<call_id>/sync-notion` | Sync an **approved** meeting note to Notion with PII masking (`400` if unapproved) |
 | `GET` | `/api/metrics/` | Aggregated call, guardrail, note, and unit-economics metrics for the user |
 
+### Admin Console & RBAC API
+| Method | Endpoint | Permission | Description |
+|---|---|---|---|
+| `GET` | `/api/admin/overview/` | `view_dashboard` | System KPIs, active/completed calls, pending HITL holds, DB status, active deployment slot |
+| `GET` | `/api/admin/users/` | `manage_users` | User directory with RBAC roles, voice profile status, and call counts |
+| `PATCH` | `/api/admin/users/<user_id>/role/` | `manage_roles` | Assign RBAC role (`owner`, `admin`, `reviewer`, `operator`, `viewer`) or toggle active status |
+| `GET` | `/api/admin/rbac/matrix/` | `view_dashboard` | Canonical 12-permission × 5-role access matrix |
+| `GET` | `/api/admin/audit-logs/` | `view_audit_logs` | Filterable PII-masked guardrail audit trail |
+| `GET` | `/api/admin/calls/` | `view_calls` | Organization-wide call sessions list |
+| `POST` | `/api/admin/guardrails/approve/<action_id>/` | `approve_holds` | Approve or block held segments from the admin console |
+
 ---
 
 ## Testing & Code Quality
@@ -194,7 +205,7 @@ cd backend
 python manage.py check
 python manage.py makemigrations --check --dry-run
 
-# Run test suite (37 tests covering Phases 1–4)
+# Run test suite (39 tests covering Phases 1–4 + Admin RBAC)
 DATABASE_URL="" MEDIA_ROOT=/tmp/tonal_media python manage.py test --verbosity=2
 
 # Lint & formatting (matches CI)
@@ -208,6 +219,8 @@ black --check --exclude migrations core api calls config manage.py
 
 ```
 Tonal/
+├── admin-dashboard/           # Minimal Production Admin Console (React + TS + Vite)
+│   └── src/                   # Overview, Calls, Guardrails/HITL, Users & RBAC Matrix, Blue-Green Ops
 ├── frontend/                  # Chrome Extension (Manifest V3, React + TypeScript + Webpack)
 │   ├── manifest.json          # MV3 manifest (tabCapture, storage, Google Meet host)
 │   ├── src/

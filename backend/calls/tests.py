@@ -554,3 +554,78 @@ class Phase4PostCallTests(TestCase):
         self.assertNotIn("alice@example.com", sent_payload)
         self.assertIn("[PHONE]", sent_payload)
         self.assertIn("[EMAIL]", sent_payload)
+
+
+class AdminRBACAndAPITests(TestCase):
+    """Tests for RBAC permission matrix and /api/admin/* endpoints."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.owner = User.objects.create_user(email="owner@tonal.ai", username="owner1", password="pw", role="owner")
+        self.operator = User.objects.create_user(email="op@tonal.ai", username="op1", password="pw", role="operator")
+        self.viewer = User.objects.create_user(email="view@tonal.ai", username="view1", password="pw", role="viewer")
+
+    def _auth(self, user):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        token = str(RefreshToken.for_user(user).access_token)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    def test_rbac_enforcement_on_admin_endpoints(self):
+        # Operator cannot access admin overview or users
+        self._auth(self.operator)
+        self.assertEqual(self.client.get("/api/admin/overview/").status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.get("/api/admin/users/").status_code, status.HTTP_403_FORBIDDEN)
+
+        # Viewer can view overview, calls, and audit logs, but cannot manage roles
+        self._auth(self.viewer)
+        self.assertEqual(self.client.get("/api/admin/overview/").status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.get("/api/admin/calls/").status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.get("/api/admin/audit-logs/").status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.client.patch(
+                f"/api/admin/users/{self.operator.id}/role/", {"role": "admin"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Owner can list users, view RBAC matrix, and promote operator -> reviewer
+        self._auth(self.owner)
+        matrix_res = self.client.get("/api/admin/rbac/matrix/")
+        self.assertEqual(matrix_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(matrix_res.data["roles"]), 5)
+        self.assertEqual(len(matrix_res.data["permissions"]), 12)
+
+        users_res = self.client.get("/api/admin/users/")
+        self.assertEqual(users_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(users_res.data["users"]), 3)
+
+        patch_res = self.client.patch(
+            f"/api/admin/users/{self.operator.id}/role/",
+            {"role": "reviewer", "is_active": True},
+            format="json",
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data["role"], "reviewer")
+
+        # Invalid role returns 400
+        bad_role = self.client.patch(
+            f"/api/admin/users/{self.operator.id}/role/",
+            {"role": "wizard"},
+            format="json",
+        )
+        self.assertEqual(bad_role.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_admin_guardrail_approval_endpoint(self):
+        call = Call.objects.create(user=self.operator)
+        action = GuardrailAction.objects.create(
+            call=call,
+            original_text="9876543210",
+            action_type="hold",
+            reason="sensitive_data",
+            result_text="9876543210",
+        )
+        self._auth(self.owner)
+        res = self.client.post(f"/api/admin/guardrails/approve/{action.id}/", {"approved": True}, format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(GuardrailAction.objects.get(id=action.id).user_approved)
