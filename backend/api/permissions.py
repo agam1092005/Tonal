@@ -3,4 +3,4 @@
 from rest_framework.permissions import IsAuthenticated
 
 # Re-export for convenience; extend here as project grows
-__all__ = ['IsAuthenticated']
+__all__ = ["IsAuthenticated"]

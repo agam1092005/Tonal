@@ -6,14 +6,14 @@
 Establish a production-ready Django backend with ASGI support (Uvicorn), WebSocket capability (Django Channels), and Redis integration for real-time features and task queuing.
 
 ### Deliverables
-- [ ] Django project initialized with proper structure
-- [ ] PostgreSQL connection configured and working
-- [ ] Uvicorn ASGI server configured and tested
-- [ ] Django Channels installed and WebSocket routing configured
-- [ ] Redis connection established and tested
-- [ ] Core data models defined and migrated
-- [ ] Health check endpoint functional
-- [ ] All dependencies in requirements.txt
+- [x] Django project initialized with proper structure
+- [x] PostgreSQL connection configured and working
+- [x] Uvicorn ASGI server configured and tested
+- [x] Django Channels installed and WebSocket routing configured
+- [x] Redis connection established and tested
+- [x] Core data models defined and migrated
+- [x] Health check endpoint functional
+- [x] All dependencies in requirements.txt
 
 ### Implementation Steps
 
@@ -100,12 +100,12 @@ Establish a production-ready Django backend with ASGI support (Uvicorn), WebSock
 Containerize the Django backend and set up automated testing and deployment via GitHub Actions.
 
 ### Deliverables
-- [ ] Dockerfile created (multi-stage build)
-- [ ] docker-compose.yml for local development (backend, PostgreSQL, Redis)
-- [ ] GitHub Actions workflow configured (test, build, push to registry)
-- [ ] `.dockerignore` file created
-- [ ] Environment variables documented (.env.example)
-- [ ] All CI/CD steps passing
+- [x] Dockerfile created (multi-stage build)
+- [x] docker-compose.yml for local development (backend, PostgreSQL, Redis)
+- [x] GitHub Actions workflow configured (test, build, push to registry)
+- [x] `.dockerignore` file created
+- [x] Environment variables documented (.env.example)
+- [x] All CI/CD steps passing
 
 ### Implementation Steps
 
@@ -348,14 +348,14 @@ Containerize the Django backend and set up automated testing and deployment via 
 Implement user registration, login, JWT authentication, and voice profile management with speaker embedding extraction.
 
 ### Deliverables
-- [ ] User registration endpoint (POST /api/auth/register)
-- [ ] User login endpoint (POST /api/auth/login) with JWT token issuance
-- [ ] Token refresh endpoint (POST /api/auth/refresh)
-- [ ] User profile retrieval endpoint (GET /api/users/me)
-- [ ] Voice sample upload endpoint (POST /api/users/voice-sample)
-- [ ] Guardrail settings endpoints (GET/POST /api/users/guardrails)
-- [ ] JWT authentication middleware applied to protected endpoints
-- [ ] User model with password hashing
+- [x] User registration endpoint (POST /api/auth/register)
+- [x] User login endpoint (POST /api/auth/login) with JWT token issuance
+- [x] Token refresh endpoint (POST /api/auth/refresh)
+- [x] User profile retrieval endpoint (GET /api/users/me)
+- [x] Voice sample upload endpoint (POST /api/users/voice-sample)
+- [x] Guardrail settings endpoints (GET/POST /api/users/guardrails)
+- [x] JWT authentication middleware applied to protected endpoints
+- [x] User model with password hashing
 
 ### Implementation Steps
 
