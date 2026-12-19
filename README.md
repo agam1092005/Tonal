@@ -54,8 +54,8 @@ For full system diagrams, WebSocket protocol specs, and database schema, see [AR
 |---|---|---|
 | **Phase 1 — Foundation** | Django 4.2 + ASGI/Uvicorn + Channels + Redis, PostgreSQL models & migrations, JWT auth, Docker Compose, GitHub Actions CI/CD, live `/api/health/` DB+Redis ping | Complete |
 | **Phase 2 — Core Services** | Translation service (AWS Translate + Redis cache + OPUS MT fallback), Guardrail engine (sensitive holds, register, EN/HI profanity), Google Cloud TTS streaming, speaker embedding service + Celery task wiring, Blue-Green Docker deployment | Complete |
-| **Phase 3 — Extension & Real-Time** | Chrome Extension (Manifest V3, `chrome.tabCapture`, WebSocket client), AWS Transcribe streaming ASR, end-to-end live pipeline | Next |
-| **Phase 4 — Post-Call & Observability** | Session notes extraction, approval-gated UI, Notion sync w/ PII masking, stage-by-stage latency/cost/error telemetry | Planned |
+| **Phase 3 — Extension & Real-Time** | Chrome Extension (Manifest V3, `chrome.tabCapture`, WebSocket client), AWS Transcribe streaming ASR, end-to-end live pipeline (`ws/call/<call_id>/`) | Complete |
+| **Phase 4 — Post-Call & Observability** | Session notes extraction, approval-gated UI, Notion sync w/ PII masking, stage-by-stage latency/cost/error telemetry | Next |
 | **Phase 5 — Quality & Production** | 50+ case evaluation benchmark, integration/load testing, AWS production hardening | Planned |
 
 Track task-level progress in [TASKS.md](TASKS.md).
@@ -184,7 +184,7 @@ cd backend
 python manage.py check
 python manage.py makemigrations --check --dry-run
 
-# Run test suite (27 tests covering Phase 1 & Phase 2)
+# Run test suite (31 tests covering Phases 1–3)
 DATABASE_URL="" MEDIA_ROOT=/tmp/tonal_media python manage.py test --verbosity=2
 
 # Lint & formatting (matches CI)
@@ -198,6 +198,15 @@ black --check --exclude migrations core api calls config manage.py
 
 ```
 Tonal/
+├── frontend/                  # Chrome Extension (Manifest V3, React + TypeScript + Webpack)
+│   ├── manifest.json          # MV3 manifest (tabCapture, storage, Google Meet host)
+│   ├── src/
+│   │   ├── popup.tsx          # Call controls, language pair, guardrail toggles, HITL hold banner
+│   │   ├── options.tsx        # Backend/WS URL config & voice sample upload
+│   │   ├── background.ts      # Service worker & WebSocket lifecycle
+│   │   ├── content.ts         # Google Meet room status monitor
+│   │   └── lib/               # Auth, 16kHz PCM audio, reconnecting WebSocket client
+│   └── webpack.config.js
 ├── backend/
 │   ├── config/                # Django settings, ASGI/WSGI, Channels routing, Celery config
 │   ├── core/                  # Custom User, VoiceProfile, GuardrailSettings, post_save signals

@@ -203,3 +203,107 @@ class Phase2APITests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res["Content-Type"], "audio/linear16")
         self.assertEqual(b"".join(res.streaming_content), b"chunk1chunk2")
+
+
+class Phase3PipelineAndASRTests(TestCase):
+    """Tests for Phase 3 ASR streaming service, RealTimePipeline, and WebSocket routing."""
+
+    def test_asr_service_yields_normalized_transcripts(self):
+        import asyncio
+        from calls.services.asr import ASRService
+
+        async def fake_audio():
+            yield b"\x00\x01" * 160
+
+        async def fake_event_stream():
+            yield {
+                "TranscriptEvent": {
+                    "Transcript": {
+                        "Results": [
+                            {
+                                "StartTime": 1.25,
+                                "IsPartial": False,
+                                "Alternatives": [{"Transcript": "Hello world", "Confidence": 0.94}],
+                            }
+                        ]
+                    }
+                }
+            }
+
+        service = ASRService(language_code="en", max_retries=1)
+
+        async def run():
+            with patch.object(service, "_start_stream_transcription", return_value=fake_event_stream()):
+                return [item async for item in service.transcribe_stream(fake_audio(), call_id="c-1")]
+
+        results = asyncio.run(run())
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["text"], "Hello world")
+        self.assertTrue(results[0]["is_final"])
+        self.assertAlmostEqual(results[0]["confidence"], 0.94)
+
+    def test_asr_service_returns_retryable_error_on_failure(self):
+        import asyncio
+        from calls.services.asr import ASRService
+
+        async def fake_audio():
+            yield b"\x00" * 320
+
+        service = ASRService(language_code="hi", max_retries=1)
+
+        async def run():
+            with patch.object(service, "_start_stream_transcription", side_effect=RuntimeError("boom")):
+                return [item async for item in service.transcribe_stream(fake_audio(), call_id="c-2")]
+
+        results = asyncio.run(run())
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["code"], "asr_failed")
+        self.assertTrue(results[0]["retryable"])
+
+    def test_realtime_pipeline_persists_transcript_and_triggers_hold(self):
+        from calls.models import Transcription
+        from calls.services.pipeline import RealTimePipeline
+
+        user = User.objects.create_user(email="pipe@example.com", username="pipe", password="pw")
+        call = Call.objects.create(user=user, source_language="en", target_language="hi")
+
+        mock_trans = MagicMock()
+        mock_trans.translate_with_metadata.return_value = {
+            "translated": "मेरा ईमेल test@example.com है",
+            "provider": "aws_translate",
+            "cached": False,
+            "latency_ms": 15.0,
+        }
+        mock_tts = MagicMock()
+        mock_tts.synthesize.return_value = b"pcmbytes"
+
+        pipeline = RealTimePipeline(
+            user=user,
+            call=call,
+            translation_service=mock_trans,
+            tts_service=mock_tts,
+        )
+
+        # Partial transcript should not hit DB or translation
+        partial = pipeline.process_transcript({"text": "My em", "is_final": False, "timestamp": 0.5})
+        self.assertFalse(partial["is_final"])
+        mock_trans.translate_with_metadata.assert_not_called()
+
+        # Final transcript with email should persist and flag hold
+        final = pipeline.process_transcript(
+            {"text": "My email is test@example.com", "is_final": True, "confidence": 0.91, "timestamp": 1.0}
+        )
+        self.assertTrue(final["is_final"])
+        self.assertTrue(final["holds_active"])
+        self.assertEqual(Transcription.objects.filter(call=call).count(), 1)
+
+        # TTS payload encodes base64 PCM
+        tts_msg = pipeline.synthesize_tts_payload("hello", timestamp=1.2)
+        self.assertEqual(tts_msg["type"], "tts")
+        self.assertTrue(tts_msg["isComplete"])
+
+    def test_websocket_routing_includes_call_consumer(self):
+        from config.routing import websocket_urlpatterns
+
+        patterns = [str(p.pattern) for p in websocket_urlpatterns]
+        self.assertTrue(any("ws/call/" in p for p in patterns))

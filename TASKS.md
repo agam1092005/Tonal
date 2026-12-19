@@ -1075,14 +1075,14 @@ Integrate Google Cloud Text-to-Speech for MVP, with speaker embedding support fo
 Build the Chrome extension UI and WebSocket client for real-time audio streaming to backend.
 
 ### Deliverables
-- [ ] Extension manifest (Manifest V3)
-- [ ] Popup UI (language selector, guardrail toggles, call controls)
-- [ ] Background service worker
-- [ ] Content script for Google Meet integration
-- [ ] WebSocket client for audio streaming
-- [ ] Audio capture via chrome.tabCapture
-- [ ] Settings/options page
-- [ ] Extension build process (Webpack)
+- [x] Extension manifest (Manifest V3)
+- [x] Popup UI (language selector, guardrail toggles, call controls)
+- [x] Background service worker
+- [x] Content script for Google Meet integration
+- [x] WebSocket client for audio streaming
+- [x] Audio capture via chrome.tabCapture
+- [x] Settings/options page
+- [x] Extension build process (Webpack)
 
 ### Implementation Steps
 
@@ -1419,12 +1419,12 @@ Build the Chrome extension UI and WebSocket client for real-time audio streaming
 Implement real-time speech-to-text via AWS Transcribe streaming service. Receive audio chunks from extension, stream to AWS, return transcribed text.
 
 ### Deliverables
-- [ ] AWS Transcribe streaming integration
-- [ ] Audio buffer management
-- [ ] WebSocket consumer for ASR
-- [ ] Transcription output streaming back to extension
-- [ ] Error handling and fallback
-- [ ] Latency monitoring
+- [x] AWS Transcribe streaming integration
+- [x] Audio buffer management
+- [x] WebSocket consumer for ASR
+- [x] Transcription output streaming back to extension
+- [x] Error handling and fallback
+- [x] Latency monitoring
 
 ### Implementation Steps
 
@@ -1648,11 +1648,11 @@ Implement real-time speech-to-text via AWS Transcribe streaming service. Receive
 Wire all services together in a synchronous async loop for end-to-end real-time translation with guardrails.
 
 ### Deliverables
-- [ ] Full pipeline tested with mock audio
-- [ ] Latency monitoring per stage
-- [ ] Error handling and fallbacks for each stage
-- [ ] Guardrail approval mechanism
-- [ ] Extension receives and plays audio
+- [x] Full pipeline tested with mock audio
+- [x] Latency monitoring per stage
+- [x] Error handling and fallbacks for each stage
+- [x] Guardrail approval mechanism
+- [x] Extension receives and plays audio
 
 ### Implementation Steps
 *(Covered in Task 8's CallConsumer implementation)*
