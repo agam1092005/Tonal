@@ -151,7 +151,7 @@ STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Media files (uploads)
-MEDIA_ROOT = os.environ.get('MEDIA_ROOT', str(BASE_DIR / 'media'))
+MEDIA_ROOT = os.environ.get('MEDIA_ROOT', '/app/media')
 MEDIA_URL = os.environ.get('MEDIA_URL', '/media/')
 
 # Default primary key field type
@@ -179,7 +179,9 @@ SIMPLE_JWT = {
 }
 
 # CORS
-CORS_ALLOWED_ORIGINS = os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',')
+CORS_ALLOWED_ORIGINS = [
+    origin for origin in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if origin
+]
 CORS_ALLOW_CREDENTIALS = True
 
 # Logging

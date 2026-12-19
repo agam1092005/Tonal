@@ -4,6 +4,9 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 from rest_framework import status
 from core.models import User, GuardrailSettings, VoiceProfile
+from unittest.mock import patch
+from io import BytesIO
+from django.core.files.uploadedfile import SimpleUploadedFile
 
 
 class AuthenticationTests(TestCase):
@@ -184,3 +187,88 @@ class HealthCheckTest(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['status'], 'ok')
         self.assertEqual(response.data['service'], 'tonal-backend')
+
+
+class VoiceSampleTests(TestCase):
+    """Test suite for voice sample upload."""
+    
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email='test@example.com',
+            username='testuser',
+            password='testpass123'
+        )
+        # Login to get token
+        login_response = self.client.post('/api/auth/login', {
+            'email': 'test@example.com',
+            'password': 'testpass123'
+        }, format='json')
+        self.access_token = login_response.data['access']
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.access_token}')
+    
+    @patch('calls.tasks.extract_voice_embedding.delay')
+    def test_voice_sample_upload(self, mock_celery_task):
+        """Test voice sample upload saves file and enqueues Celery task."""
+        # Create a fake audio file
+        audio_content = b'fake audio data'
+        audio_file = SimpleUploadedFile(
+            name='voice_sample.wav',
+            content=audio_content,
+            content_type='audio/wav'
+        )
+        
+        # Upload
+        response = self.client.post(
+            '/api/users/voice-sample',
+            {'audio_file': audio_file},
+            format='multipart'
+        )
+        
+        # Assertions
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['status'], 'uploaded')
+        self.assertIn('path', response.data)
+        
+        # Verify path contains sanitized filename (no directory traversal)
+        self.assertIn('voice_sample.wav', response.data['path'])
+        self.assertNotIn('..', response.data['path'])
+        
+        # Verify VoiceProfile was updated
+        voice_profile = VoiceProfile.objects.get(user=self.user)
+        self.assertIsNotNone(voice_profile.audio_sample_path)
+        self.assertIn('voice_sample.wav', voice_profile.audio_sample_path)
+        
+        # Verify Celery task was called
+        mock_celery_task.assert_called_once()
+        call_args = mock_celery_task.call_args[0]
+        self.assertEqual(call_args[0], self.user.id)
+        self.assertIn('voice_sample.wav', call_args[1])
+    
+    @patch('calls.tasks.extract_voice_embedding.delay')
+    def test_voice_sample_upload_sanitizes_filename(self, mock_celery_task):
+        """Test voice sample upload sanitizes filenames to prevent path traversal."""
+        # Create a file with malicious filename
+        audio_content = b'fake audio data'
+        audio_file = SimpleUploadedFile(
+            name='../../etc/passwd',
+            content=audio_content,
+            content_type='audio/wav'
+        )
+        
+        # Upload
+        response = self.client.post(
+            '/api/users/voice-sample',
+            {'audio_file': audio_file},
+            format='multipart'
+        )
+        
+        # Assertions
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        
+        # Verify path does not contain directory traversal
+        self.assertNotIn('../../', response.data['path'])
+        self.assertIn('passwd', response.data['path'])  # Only basename kept
+        
+        # Verify file is saved in user's directory
+        self.assertIn(str(self.user.id), response.data['path'])

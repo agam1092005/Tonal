@@ -11,8 +11,9 @@ app = Celery('config')
 # Load config from Django settings with CELERY_ prefix
 app.config_from_object('django.conf:settings', namespace='CELERY')
 
-# Auto-discover tasks in all installed apps
-app.autodiscover_tasks()
+# Auto-discover tasks in all installed apps using lazy reference
+# This prevents app registry errors during import
+app.autodiscover_tasks(lambda: __import__('django.conf', fromlist=['settings']).settings.INSTALLED_APPS)
 
 
 @app.task(bind=True, ignore_result=True)

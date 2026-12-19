@@ -319,8 +319,14 @@ GitHub Actions workflow automatically:
    - Set `CORS_ALLOWED_ORIGINS`
 
 2. **Run migrations**
+   
+   **Important**: For production, run migrations as a separate one-time job before starting application containers, not on every container start. The docker-compose.yml runs migrations automatically for local development convenience, but this pattern should be avoided in production.
+   
    ```bash
-   docker-compose exec backend python manage.py migrate
+   # Production: run once before deploy
+   docker-compose run --rm backend python manage.py migrate
+   
+   # Or for Kubernetes/ECS: use an init container or one-time job
    ```
 
 3. **Collect static files**

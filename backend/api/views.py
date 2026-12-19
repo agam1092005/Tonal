@@ -10,6 +10,8 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import authenticate
 from django.conf import settings
+from django.db import connection
+from channels.layers import get_channel_layer
 from core.models import User, GuardrailSettings, VoiceProfile
 from calls.tasks import extract_voice_embedding
 from .serializers import (
@@ -25,10 +27,33 @@ class HealthCheckView(APIView):
     permission_classes = [AllowAny]
     
     def get(self, request):
-        return Response({
-            'status': 'ok',
-            'service': 'tonal-backend'
-        }, status=status.HTTP_200_OK)
+        health_status = {'service': 'tonal-backend'}
+        overall_status = 'ok'
+        
+        # Check database connection
+        try:
+            connection.ensure_connection()
+            health_status['db'] = 'connected'
+        except Exception as e:
+            health_status['db'] = f'error: {str(e)}'
+            overall_status = 'error'
+        
+        # Check Redis/Channels connection
+        try:
+            channel_layer = get_channel_layer()
+            if channel_layer:
+                health_status['redis'] = 'connected'
+            else:
+                health_status['redis'] = 'not configured'
+        except Exception as e:
+            health_status['redis'] = f'error: {str(e)}'
+            overall_status = 'error'
+        
+        health_status['status'] = overall_status
+        return Response(
+            health_status,
+            status=status.HTTP_200_OK if overall_status == 'ok' else status.HTTP_503_SERVICE_UNAVAILABLE
+        )
 
 
 class RegisterView(APIView):
@@ -57,17 +82,16 @@ class LoginView(APIView):
                 'error': 'email and password required'
             }, status=status.HTTP_400_BAD_REQUEST)
         
-        # Django's authenticate expects username, but we use email
-        try:
-            user = User.objects.get(email=email)
-            if user.check_password(password):
-                refresh = RefreshToken.for_user(user)
-                return Response({
-                    'access': str(refresh.access_token),
-                    'refresh': str(refresh),
-                }, status=status.HTTP_200_OK)
-        except User.DoesNotExist:
-            pass
+        # Use Django's authenticate to properly handle auth signals and backends
+        # Pass email as username since User.USERNAME_FIELD = 'email'
+        user = authenticate(request=request, username=email, password=password)
+        
+        if user is not None:
+            refresh = RefreshToken.for_user(user)
+            return Response({
+                'access': str(refresh.access_token),
+                'refresh': str(refresh),
+            }, status=status.HTTP_200_OK)
         
         return Response({
             'error': 'Invalid credentials'
@@ -113,11 +137,13 @@ class VoiceSampleView(APIView):
         
         audio_file = serializer.validated_data['audio_file']
         
-        # Save audio file to media directory
+        # Save audio file to media directory with sanitized filename
+        # Use basename to prevent path traversal attacks (e.g., ../../../etc/passwd)
+        safe_filename = os.path.basename(audio_file.name)
         user_dir = os.path.join(settings.MEDIA_ROOT, 'voice_samples', str(request.user.id))
         os.makedirs(user_dir, exist_ok=True)
         
-        file_path = os.path.join(user_dir, audio_file.name)
+        file_path = os.path.join(user_dir, safe_filename)
         with open(file_path, 'wb+') as destination:
             for chunk in audio_file.chunks():
                 destination.write(chunk)

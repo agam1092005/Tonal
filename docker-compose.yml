@@ -31,6 +31,8 @@ services:
 
   backend:
     build: .
+    # Note: For production deployment, run migrations as a separate one-time job
+    # before starting app containers, not on every container start
     command: sh -c "python manage.py migrate && uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --reload"
     volumes:
       - ./backend:/app/backend

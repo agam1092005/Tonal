@@ -5,9 +5,19 @@ import json
 
 
 class TestConsumer(AsyncWebsocketConsumer):
-    """Test WebSocket consumer for verifying Channels setup."""
+    """Test WebSocket consumer for verifying Channels setup.
+    
+    Note: This is a test-only endpoint. Production consumers must implement
+    proper authentication checks before accepting connections.
+    """
     
     async def connect(self):
+        # Check authentication (required for production consumers)
+        user = self.scope.get('user')
+        if not user or not user.is_authenticated:
+            await self.close()
+            return
+        
         await self.accept()
         await self.send(text_data=json.dumps({
             'message': 'WebSocket connected',

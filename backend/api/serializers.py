@@ -13,14 +13,12 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         fields = ('id', 'email', 'username', 'password')
     
     def create(self, validated_data):
+        # Signals will auto-create GuardrailSettings and VoiceProfile
         user = User.objects.create_user(
             email=validated_data['email'],
             username=validated_data['username'],
             password=validated_data['password']
         )
-        # Auto-create related models
-        GuardrailSettings.objects.create(user=user)
-        VoiceProfile.objects.create(user=user)
         return user
 
 

@@ -32,7 +32,7 @@ class Transcription(models.Model):
     translated_text = models.TextField()
     source_language = models.CharField(max_length=10)
     target_language = models.CharField(max_length=10)
-    confidence = models.FloatField(default=0.5)
+    confidence = models.FloatField(null=True, blank=True, default=None)
     is_final = models.BooleanField(default=False)
     
     class Meta:

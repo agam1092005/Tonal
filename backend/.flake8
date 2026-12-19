@@ -1,0 +1,14 @@
+[flake8]
+max-line-length = 120
+exclude = 
+    migrations,
+    __pycache__,
+    .git,
+    .venv,
+    venv,
+    build,
+    dist,
+    *.egg-info
+ignore = 
+    # Allow line break before binary operator (W503 conflicts with PEP 8)
+    W503
