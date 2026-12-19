@@ -55,8 +55,8 @@ For full system diagrams, WebSocket protocol specs, and database schema, see [AR
 | **Phase 1 — Foundation** | Django 4.2 + ASGI/Uvicorn + Channels + Redis, PostgreSQL models & migrations, JWT auth, Docker Compose, GitHub Actions CI/CD, live `/api/health/` DB+Redis ping | Complete |
 | **Phase 2 — Core Services** | Translation service (AWS Translate + Redis cache + OPUS MT fallback), Guardrail engine (sensitive holds, register, EN/HI profanity), Google Cloud TTS streaming, speaker embedding service + Celery task wiring, Blue-Green Docker deployment | Complete |
 | **Phase 3 — Extension & Real-Time** | Chrome Extension (Manifest V3, `chrome.tabCapture`, WebSocket client), AWS Transcribe streaming ASR, end-to-end live pipeline (`ws/call/<call_id>/`) | Complete |
-| **Phase 4 — Post-Call & Observability** | Session notes extraction, approval-gated UI, Notion sync w/ PII masking, stage-by-stage latency/cost/error telemetry | Next |
-| **Phase 5 — Quality & Production** | 50+ case evaluation benchmark, integration/load testing, AWS production hardening | Planned |
+| **Phase 4 — Post-Call & Observability** | Session notes extraction, approval-gated UI, Notion sync w/ PII masking, stage-by-stage latency/cost/error telemetry (`/api/metrics/`, optional JSON logs) | Complete |
+| **Phase 5 — Quality & Production** | 50+ case evaluation benchmark, integration/load testing, AWS production hardening | Next |
 
 Track task-level progress in [TASKS.md](TASKS.md).
 
@@ -173,6 +173,16 @@ All endpoints except `/api/health/`, `/api/auth/register`, `/api/auth/login`, an
 | `POST` | `/api/guardrails/approve/<action_id>` | Human-in-the-loop approval for a held `GuardrailAction` owned by the authenticated user |
 | `POST` | `/api/tts` | Synthesize speech (`text`, `language` in `en-US`/`en-IN`/`hi-IN`, optional `use_user_voice`) and stream `audio/linear16` (16kHz PCM) chunks |
 
+### Post-Call Notes, Notion Sync & Metrics (Phase 4)
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/calls/<call_id>/` | Retrieve call metadata |
+| `POST` | `/api/calls/<call_id>/stop` | End call and generate a pending PII-masked `MeetingNote` draft |
+| `GET` | `/api/calls/<call_id>/transcript` | Retrieve full transcript for the call |
+| `GET` / `POST` | `/api/calls/<call_id>/notes` | Fetch draft + masked audit trail, or edit/approve/reject the note |
+| `POST` | `/api/calls/<call_id>/sync-notion` | Sync an **approved** meeting note to Notion with PII masking (`400` if unapproved) |
+| `GET` | `/api/metrics/` | Aggregated call, guardrail, note, and unit-economics metrics for the user |
+
 ---
 
 ## Testing & Code Quality
@@ -184,7 +194,7 @@ cd backend
 python manage.py check
 python manage.py makemigrations --check --dry-run
 
-# Run test suite (31 tests covering Phases 1–3)
+# Run test suite (37 tests covering Phases 1–4)
 DATABASE_URL="" MEDIA_ROOT=/tmp/tonal_media python manage.py test --verbosity=2
 
 # Lint & formatting (matches CI)

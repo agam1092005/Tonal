@@ -179,6 +179,7 @@ CORS_ALLOWED_ORIGINS = [origin for origin in os.environ.get("CORS_ALLOWED_ORIGIN
 CORS_ALLOW_CREDENTIALS = True
 
 # Logging
+LOG_FORMAT = os.environ.get("LOG_FORMAT", "verbose").lower()
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -187,15 +188,19 @@ LOGGING = {
             "format": "{levelname} {asctime} {module} {message}",
             "style": "{",
         },
+        "json": {
+            "()": "pythonjsonlogger.jsonlogger.JsonFormatter",
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
     },
     "handlers": {
         "console": {
             "class": "logging.StreamHandler",
-            "formatter": "verbose",
+            "formatter": "json" if LOG_FORMAT == "json" else "verbose",
         },
     },
     "root": {
         "handlers": ["console"],
-        "level": "INFO",
+        "level": os.environ.get("LOG_LEVEL", "INFO"),
     },
 }

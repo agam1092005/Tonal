@@ -13,9 +13,13 @@ from django.conf import settings
 from django.db import connection
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from core.models import GuardrailSettings, VoiceProfile
-from calls.models import Call, GuardrailAction
+from calls.models import Call, GuardrailAction, MeetingNote, Transcription
 from calls.services.guardrails import GuardrailProcessor
+from calls.services.notes import MeetingNoteGenerator
+from calls.services.notion import NotionSyncService
+from calls.services.observability import collect_metrics
 from calls.services.translation import TranslationService
 from calls.services.tts import TTSService
 from calls.tasks import extract_voice_embedding
@@ -258,3 +262,159 @@ class TTSView(APIView):
             content_type="audio/linear16",
             headers={"Content-Disposition": 'attachment; filename="speech.wav"'},
         )
+
+
+class CallDetailView(APIView):
+    """Retrieve metadata for a call owned by the authenticated user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, call_id):
+        call = get_object_or_404(Call, id=call_id, user=request.user)
+        return Response(
+            {
+                "id": str(call.id),
+                "start_time": call.start_time.isoformat(),
+                "end_time": call.end_time.isoformat() if call.end_time else None,
+                "source_language": call.source_language,
+                "target_language": call.target_language,
+                "status": call.status,
+            }
+        )
+
+
+class CallStopView(APIView):
+    """End a call session and generate a pending MeetingNote draft."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, call_id):
+        call = get_object_or_404(Call, id=call_id, user=request.user)
+        if call.status != "ended":
+            call.status = "ended"
+            call.end_time = timezone.now()
+            call.save(update_fields=["status", "end_time"])
+
+        note = MeetingNoteGenerator(call=call).generate_and_save()
+        return Response(
+            {
+                "call_id": str(call.id),
+                "status": call.status,
+                "note_id": note.id,
+                "approval_status": note.approval_status,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class CallTranscriptView(APIView):
+    """Retrieve full transcript for a call owned by the authenticated user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, call_id):
+        call = get_object_or_404(Call, id=call_id, user=request.user)
+        turns = Transcription.objects.filter(call=call).order_by("timestamp")
+        return Response(
+            {
+                "call_id": str(call.id),
+                "transcript": [
+                    {
+                        "id": t.id,
+                        "timestamp": t.timestamp.isoformat(),
+                        "original_text": t.original_text,
+                        "translated_text": t.translated_text,
+                        "source_language": t.source_language,
+                        "target_language": t.target_language,
+                        "confidence": t.confidence,
+                        "is_final": t.is_final,
+                    }
+                    for t in turns
+                ],
+            }
+        )
+
+
+class CallNotesView(APIView):
+    """Get, edit, or approve the structured MeetingNote draft for a call."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, call_id):
+        call = get_object_or_404(Call, id=call_id, user=request.user)
+        generator = MeetingNoteGenerator(call=call)
+        note = MeetingNote.objects.filter(call=call).first()
+        if note is None:
+            note = generator.generate_and_save()
+        return Response(
+            {
+                "id": note.id,
+                "call_id": str(call.id),
+                "transcript_json": note.transcript_json,
+                "decisions": note.decisions,
+                "follow_ups": note.follow_ups,
+                "audit_trail": generator.build_masked_audit_trail(),
+                "approval_status": note.approval_status,
+                "notion_page_id": note.notion_page_id,
+            }
+        )
+
+    def post(self, request, call_id):
+        call = get_object_or_404(Call, id=call_id, user=request.user)
+        note, _ = MeetingNote.objects.get_or_create(
+            call=call,
+            defaults={"transcript_json": MeetingNoteGenerator(call=call).generate()["transcript"]},
+        )
+
+        if "decisions" in request.data:
+            note.decisions = request.data["decisions"]
+        if "follow_ups" in request.data:
+            note.follow_ups = request.data["follow_ups"]
+        if "approval_status" in request.data:
+            new_status = request.data["approval_status"]
+            if new_status not in ("pending", "approved", "rejected"):
+                return Response({"error": "Invalid approval_status"}, status=status.HTTP_400_BAD_REQUEST)
+            note.approval_status = new_status
+        note.save()
+
+        return Response(
+            {
+                "id": note.id,
+                "call_id": str(call.id),
+                "decisions": note.decisions,
+                "follow_ups": note.follow_ups,
+                "approval_status": note.approval_status,
+                "notion_page_id": note.notion_page_id,
+            }
+        )
+
+
+class CallSyncNotionView(APIView):
+    """Sync an approved MeetingNote to Notion with PII masking."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, call_id):
+        call = get_object_or_404(Call, id=call_id, user=request.user)
+        note = get_object_or_404(MeetingNote, call=call)
+        if note.approval_status != "approved":
+            return Response(
+                {"error": "MeetingNote must be approved before syncing to Notion"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            result = NotionSyncService().sync_note(note)
+        except Exception as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response({"call_id": str(call.id), **result}, status=status.HTTP_200_OK)
+
+
+class MetricsView(APIView):
+    """Return observability and unit-economics metrics for the authenticated user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(collect_metrics(request.user), status=status.HTTP_200_OK)

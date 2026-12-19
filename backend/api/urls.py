@@ -20,4 +20,10 @@ urlpatterns = [
         name="guardrail_approve",
     ),
     path("tts", views.TTSView.as_view(), name="tts"),
+    path("calls/<uuid:call_id>/", views.CallDetailView.as_view(), name="call_detail"),
+    path("calls/<uuid:call_id>/stop", views.CallStopView.as_view(), name="call_stop"),
+    path("calls/<uuid:call_id>/transcript", views.CallTranscriptView.as_view(), name="call_transcript"),
+    path("calls/<uuid:call_id>/notes", views.CallNotesView.as_view(), name="call_notes"),
+    path("calls/<uuid:call_id>/sync-notion", views.CallSyncNotionView.as_view(), name="call_sync_notion"),
+    path("metrics/", views.MetricsView.as_view(), name="metrics"),
 ]

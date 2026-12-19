@@ -1671,12 +1671,12 @@ Wire all services together in a synchronous async loop for end-to-end real-time 
 Track call metadata, aggregate transcriptions, and generate structured meeting notes (decisions + follow-ups) with heuristic extraction.
 
 ### Deliverables
-- [ ] Call model tracking
-- [ ] Transcription logging per turn
-- [ ] Heuristic decision/follow-up extraction
-- [ ] Meeting note JSON schema
-- [ ] Meeting note generation service
-- [ ] Approval workflow
+- [x] Call model tracking
+- [x] Transcription logging per turn
+- [x] Heuristic decision/follow-up extraction
+- [x] Meeting note JSON schema
+- [x] Meeting note generation service
+- [x] Approval workflow
 
 ### Implementation Steps
 
@@ -1765,11 +1765,11 @@ Track call metadata, aggregate transcriptions, and generate structured meeting n
 Build extension UI for post-call note review and approval, with inline editing and guardrail audit display.
 
 ### Deliverables
-- [ ] Post-call note modal in extension
-- [ ] Inline editing (transcript, decisions, follow-ups)
-- [ ] Guardrail audit trail display
-- [ ] Approve/Reject buttons
-- [ ] Send to backend on approval
+- [x] Post-call note modal in extension
+- [x] Inline editing (transcript, decisions, follow-ups)
+- [x] Guardrail audit trail display
+- [x] Approve/Reject buttons
+- [x] Send to backend on approval
 
 ### Implementation Steps
 *(React component in extension popup, similar to Task 7 structure)*
@@ -1787,11 +1787,11 @@ Build extension UI for post-call note review and approval, with inline editing a
 Sync approved meeting notes to Notion with PII masking.
 
 ### Deliverables
-- [ ] Notion API client
-- [ ] Notion database entry creation
-- [ ] PII masking before sync
-- [ ] Error handling and retry logic
-- [ ] Sync confirmation to user
+- [x] Notion API client
+- [x] Notion database entry creation
+- [x] PII masking before sync
+- [x] Error handling and retry logic
+- [x] Sync confirmation to user
 
 ### Implementation Steps
 
@@ -1851,11 +1851,11 @@ Sync approved meeting notes to Notion with PII masking.
 Instrument all services with structured logging and latency monitoring.
 
 ### Deliverables
-- [ ] JSON structured logging
-- [ ] Request logging middleware
-- [ ] Latency monitoring per stage
-- [ ] Error tracking with full traces
-- [ ] Metrics endpoint
+- [x] JSON structured logging
+- [x] Request logging middleware
+- [x] Latency monitoring per stage
+- [x] Error tracking with full traces
+- [x] Metrics endpoint
 
 ### Implementation Steps
 *(Similar to Task 1 health check endpoint)*

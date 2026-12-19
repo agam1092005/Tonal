@@ -4,6 +4,9 @@ import logging
 
 from celery import shared_task
 
+from calls.models import Call, MeetingNote
+from calls.services.notes import MeetingNoteGenerator
+from calls.services.notion import NotionSyncService
 from calls.services.speaker_embedding import SpeakerEmbeddingService
 from core.models import User, VoiceProfile
 
@@ -33,4 +36,25 @@ def extract_voice_embedding(self, user_id, audio_path):
         }
     except Exception as exc:
         logger.exception("Voice embedding extraction failed for user %s: %s", user_id, exc)
+        raise self.retry(exc=exc)
+
+
+@shared_task(bind=True, max_retries=1, default_retry_delay=5)
+def generate_meeting_notes(self, call_id):
+    """Generate a PII-masked MeetingNote draft after a call ends."""
+    call = Call.objects.get(id=call_id)
+    note = MeetingNoteGenerator(call=call).generate_and_save()
+    return {"status": "generated", "call_id": str(call.id), "note_id": note.id}
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=10)
+def sync_meeting_note_to_notion(self, note_id):
+    """Sync an approved MeetingNote to Notion."""
+    note = MeetingNote.objects.get(id=note_id)
+    try:
+        return NotionSyncService().sync_note(note)
+    except PermissionError:
+        raise
+    except Exception as exc:
+        logger.exception("Notion sync task failed for note %s: %s", note_id, exc)
         raise self.retry(exc=exc)

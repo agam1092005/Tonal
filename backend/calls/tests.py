@@ -440,3 +440,117 @@ class Phase3PipelineAndASRTests(TestCase):
         asyncio.run(consumer.connect())
         consumer.close.assert_awaited_once()
         consumer.accept.assert_not_awaited()
+
+
+class Phase4PostCallTests(TestCase):
+    """Tests for Phase 4 meeting notes, PII masking, Notion sync, and metrics."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(email="p4@example.com", username="p4user", password="password123")
+        login_res = self.client.post(
+            "/api/auth/login",
+            {"email": "p4@example.com", "password": "password123"},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login_res.data['access']}")
+
+    def test_call_stop_notes_approval_and_notion_sync_flow(self):
+        from calls.models import Transcription
+
+        call = Call.objects.create(user=self.user, source_language="en", target_language="hi")
+        Transcription.objects.create(
+            call=call,
+            original_text="We agreed on the plan. Send me details at bob@example.com",
+            translated_text="हम योजना पर सहमत हुए।",
+            source_language="en",
+            target_language="hi",
+            confidence=0.95,
+            is_final=True,
+        )
+        GuardrailAction.objects.create(
+            call=call,
+            original_text="bob@example.com",
+            action_type="hold",
+            reason="sensitive_data",
+            result_text="bob@example.com",
+        )
+
+        # Call detail & transcript
+        detail_res = self.client.get(f"/api/calls/{call.id}/")
+        self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+        transcript_res = self.client.get(f"/api/calls/{call.id}/transcript")
+        self.assertEqual(len(transcript_res.data["transcript"]), 1)
+
+        # Stop call generates pending MeetingNote
+        stop_res = self.client.post(f"/api/calls/{call.id}/stop")
+        self.assertEqual(stop_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(stop_res.data["approval_status"], "pending")
+
+        # Get note verifies PII masking & extraction
+        note_res = self.client.get(f"/api/calls/{call.id}/notes")
+        self.assertEqual(note_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(note_res.data["decisions"]), 1)
+        self.assertEqual(len(note_res.data["follow_ups"]), 1)
+        self.assertIn("[EMAIL]", note_res.data["decisions"][0]["text"])
+        self.assertIn("[EMAIL]", note_res.data["audit_trail"][0]["original_masked"])
+
+        # Unapproved note cannot sync to Notion
+        blocked_sync = self.client.post(f"/api/calls/{call.id}/sync-notion")
+        self.assertEqual(blocked_sync.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Approve note
+        approve_res = self.client.post(
+            f"/api/calls/{call.id}/notes",
+            {"approval_status": "approved"},
+            format="json",
+        )
+        self.assertEqual(approve_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(approve_res.data["approval_status"], "approved")
+
+        # Approved note syncs to Notion
+        with patch(
+            "api.views.NotionSyncService.sync_note",
+            return_value={"notion_page_id": "page-123", "status": "synced"},
+        ):
+            sync_res = self.client.post(f"/api/calls/{call.id}/sync-notion")
+        self.assertEqual(sync_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(sync_res.data["notion_page_id"], "page-123")
+
+        # Metrics endpoint reflects call, turn, hold, and approved note
+        metrics_res = self.client.get("/api/metrics/")
+        self.assertEqual(metrics_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(metrics_res.data["calls"]["completed"], 1)
+        self.assertEqual(metrics_res.data["transcriptions"]["total_turns"], 1)
+        self.assertEqual(metrics_res.data["guardrails"]["holds"], 1)
+        self.assertEqual(metrics_res.data["notes"]["approved"], 1)
+
+    def test_notion_sync_service_masks_pii_and_enforces_approval(self):
+        from calls.models import MeetingNote
+        from calls.services.notion import NotionSyncService
+
+        call = Call.objects.create(user=self.user)
+        note = MeetingNote.objects.create(
+            call=call,
+            transcript_json=[{"timestamp": "t1", "original": "Call 9876543210"}],
+            decisions=[{"text": "Email alice@example.com"}],
+            follow_ups=[],
+            approval_status="pending",
+        )
+        mock_notion = MagicMock()
+        mock_notion.pages.create.return_value = {"id": "notion-abc"}
+        service = NotionSyncService(database_id="db-1", client=mock_notion)
+
+        with self.assertRaises(PermissionError):
+            service.sync_note(note)
+
+        note.approval_status = "approved"
+        note.save()
+        res = service.sync_note(note)
+        self.assertEqual(res["notion_page_id"], "notion-abc")
+
+        sent_payload = str(mock_notion.pages.create.call_args.kwargs)
+        self.assertNotIn("9876543210", sent_payload)
+        self.assertNotIn("alice@example.com", sent_payload)
+        self.assertIn("[PHONE]", sent_payload)
+        self.assertIn("[EMAIL]", sent_payload)
