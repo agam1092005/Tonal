@@ -169,6 +169,9 @@ jobs:
       - name: Validate Blue-Green deploy script syntax
         run: bash -n deploy/scripts/blue-green-deploy.sh
 
+      - name: Prepare .env from template for validation
+        run: cp .env.example .env
+
       - name: Validate dev docker-compose.yml
         run: docker compose -f docker-compose.yml config -q
 

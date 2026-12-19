@@ -3,7 +3,7 @@
 import logging
 import os
 import time
-from hashlib import md5
+from hashlib import sha256
 from typing import Optional
 
 import boto3
@@ -70,7 +70,7 @@ class TranslationService:
         return LANG_CODE_MAP.get(lang, lang)
 
     def _build_cache_key(self, text: str) -> str:
-        digest = md5(text.encode("utf-8")).hexdigest()
+        digest = sha256(text.encode("utf-8")).hexdigest()
         return f"trans:{self.source_lang}:{self.target_lang}:{digest}"
 
     def _get_cached(self, cache_key: str) -> Optional[str]:
