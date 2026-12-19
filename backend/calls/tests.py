@@ -307,3 +307,136 @@ class Phase3PipelineAndASRTests(TestCase):
 
         patterns = [str(p.pattern) for p in websocket_urlpatterns]
         self.assertTrue(any("ws/call/" in p for p in patterns))
+
+    def test_extract_voice_embedding_task_updates_profile(self):
+        from calls.tasks import extract_voice_embedding
+        from core.models import VoiceProfile
+
+        user = User.objects.create_user(email="task@example.com", username="taskuser", password="pw")
+        with patch("calls.tasks.SpeakerEmbeddingService.extract_embedding", return_value=[0.1, 0.2, 0.3]):
+            result = extract_voice_embedding.run(user.id, "/tmp/sample.wav")
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["embedding_dim"], 3)
+        profile = VoiceProfile.objects.get(user=user)
+        self.assertEqual(profile.audio_sample_path, "/tmp/sample.wav")
+        self.assertEqual(profile.embedding_vector, [0.1, 0.2, 0.3])
+
+    def test_extract_voice_embedding_task_skips_without_ml_deps(self):
+        from calls.tasks import extract_voice_embedding
+
+        user = User.objects.create_user(email="noml@example.com", username="noml", password="pw")
+        with patch("calls.tasks.SpeakerEmbeddingService.extract_embedding", return_value=None):
+            result = extract_voice_embedding.run(user.id, "/tmp/sample.wav")
+
+        self.assertEqual(result["status"], "skipped_no_ml_deps")
+        self.assertEqual(result["embedding_dim"], 0)
+
+    def test_call_consumer_auth_and_end_call_lifecycle(self):
+        import asyncio
+        import json
+        import uuid
+        from unittest.mock import AsyncMock
+        from rest_framework_simplejwt.tokens import RefreshToken
+        from config.consumers import CallConsumer
+
+        user = User.objects.create_user(email="ws@example.com", username="wsuser", password="pw")
+        call_id = str(uuid.uuid4())
+        call = Call.objects.create(id=call_id, user=user, source_language="en", target_language="hi", status="active")
+        settings_obj = GuardrailSettings.objects.get(user=user)
+        token = str(RefreshToken.for_user(user).access_token)
+
+        consumer = CallConsumer()
+        consumer.scope = {"url_route": {"kwargs": {"call_id": call_id}}}
+        consumer.accept = AsyncMock()
+        consumer.close = AsyncMock()
+        sent = []
+
+        async def capture_send(text_data=None, bytes_data=None):
+            if text_data:
+                sent.append(json.loads(text_data))
+
+        consumer.send = capture_send
+
+        async def idle_stream(*args, **kwargs):
+            if False:
+                yield {}
+
+        async def sync_auth(tok):
+            return user if tok == token else None
+
+        async def sync_get_call(u, cid, src, tgt):
+            return call
+
+        async def sync_overrides(u, overrides):
+            if "profanity" in overrides:
+                settings_obj.profanity_enabled = bool(overrides["profanity"])
+            return settings_obj.hold_timeout_seconds
+
+        async def sync_end():
+            call.status = "ended"
+            return {"transcript_count": 0, "total_duration": 1}
+
+        async def sync_build_pipeline(u, c, src, tgt):
+            return MagicMock()
+
+        async def run():
+            await consumer.connect()
+            # Unauthenticated binary chunk rejected
+            await consumer.receive(bytes_data=b"\x00\x01")
+            self.assertEqual(sent[-1]["code"], "unauthorized")
+
+            # Invalid JSON rejected
+            await consumer.receive(text_data="{bad json")
+            self.assertEqual(sent[-1]["code"], "invalid_json")
+
+            with (
+                patch.object(consumer, "_authenticate_jwt", side_effect=sync_auth),
+                patch.object(consumer, "_get_or_create_call", side_effect=sync_get_call),
+                patch.object(consumer, "_apply_guardrail_overrides", side_effect=sync_overrides),
+                patch.object(consumer, "_build_pipeline", side_effect=sync_build_pipeline),
+                patch.object(consumer, "_mark_call_ended", side_effect=sync_end),
+                patch("calls.services.asr.ASRService.transcribe_stream", side_effect=idle_stream),
+            ):
+                # Invalid JWT closes connection
+                await consumer.receive(text_data=json.dumps({"type": "auth", "token": "bad.jwt"}))
+                self.assertEqual(sent[-1]["code"], "auth_failed")
+
+                # Valid JWT initializes Call & emits ready
+                await consumer.receive(
+                    text_data=json.dumps(
+                        {
+                            "type": "auth",
+                            "token": token,
+                            "sourceLang": "en",
+                            "targetLang": "hi",
+                            "guardrails": {"profanity": False},
+                        }
+                    )
+                )
+                self.assertEqual(sent[-1]["type"], "ready")
+                self.assertTrue(consumer.authenticated)
+                self.assertEqual(str(consumer.call.id), call_id)
+
+                await consumer.receive(text_data=json.dumps({"type": "end_call"}))
+                self.assertEqual(sent[-1]["type"], "call_ended")
+                self.assertEqual(sent[-1]["callId"], call_id)
+
+        asyncio.run(run())
+        self.assertEqual(call.status, "ended")
+        self.assertFalse(settings_obj.profanity_enabled)
+
+    def test_test_consumer_rejects_unauthenticated(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from django.contrib.auth.models import AnonymousUser
+        from config.consumers import TestConsumer
+
+        consumer = TestConsumer()
+        consumer.scope = {"user": AnonymousUser()}
+        consumer.accept = AsyncMock()
+        consumer.close = AsyncMock()
+
+        asyncio.run(consumer.connect())
+        consumer.close.assert_awaited_once()
+        consumer.accept.assert_not_awaited()

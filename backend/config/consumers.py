@@ -125,12 +125,7 @@ class CallConsumer(AsyncWebsocketConsumer):
         self.call = await self._get_or_create_call(user, self.call_id, source_lang, target_lang)
         self.hold_timeout_seconds = await self._apply_guardrail_overrides(user, guardrail_overrides)
         self.asr_service = ASRService(language_code=source_lang)
-        self.pipeline = RealTimePipeline(
-            user=user,
-            call=self.call,
-            source_lang=source_lang,
-            target_lang=target_lang,
-        )
+        self.pipeline = await self._build_pipeline(user, self.call, source_lang, target_lang)
         self.authenticated = True
 
         await self._send_json({"type": "ready", "callId": str(self.call.id), "status": "connected"})
@@ -289,6 +284,15 @@ class CallConsumer(AsyncWebsocketConsumer):
         if changed:
             settings_obj.save()
         return settings_obj.hold_timeout_seconds
+
+    @database_sync_to_async
+    def _build_pipeline(self, user, call, source_lang: str, target_lang: str):
+        return RealTimePipeline(
+            user=user,
+            call=call,
+            source_lang=source_lang,
+            target_lang=target_lang,
+        )
 
     @database_sync_to_async
     def _update_guardrail_action(self, action_id, approved: bool):
