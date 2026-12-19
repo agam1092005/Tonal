@@ -782,6 +782,44 @@ Call recordings (future): encrypted, auto-delete after 90 days
 └─ Route53 (DNS)
 ```
 
+### Blue-Green Deployment (Docker Compose + Nginx)
+
+Production deployments use **zero-downtime Blue-Green switching** behind an Nginx reverse proxy (`docker-compose.prod.yml` + `deploy/scripts/blue-green-deploy.sh`):
+
+```
+                    Client / Chrome Extension
+                               │
+                     HTTP + WebSocket (TLS)
+                               │
+                   ┌───────────▼───────────┐
+                   │   Nginx Reverse Proxy │
+                   │ active-upstream.conf  │
+                   └─────┬───────────┬─────┘
+         (active traffic)│           │(idle / standby)
+             ┌───────────▼───┐   ┌───▼───────────┐
+             │ backend-blue  │   │ backend-green │
+             │ (Uvicorn ASGI)│   │ (Uvicorn ASGI)│
+             └───────┬───────┘   └───────┬───────┘
+                     └─────────┬─────────┘
+             ┌─────────────────┼─────────────────┐
+             │                 │                 │
+     ┌───────▼───────┐ ┌───────▼───────┐ ┌───────▼───────┐
+     │ PostgreSQL 14 │ │    Redis 7    │ │ Celery Worker │
+     └───────────────┘ └───────────────┘ └───────────────┘
+```
+
+**Cutover flow:**
+1. Identify the active slot (`blue` or `green`) from `deploy/nginx/active-upstream.conf`.
+2. Build/pull the new image for the **idle** slot.
+3. Run backward-compatible database migrations once via `docker compose run --rm backend-<idle> python manage.py migrate --noinput`.
+4. Start the idle slot container and poll `GET /api/health/` (verifies live DB + Redis ping).
+5. Swap `active-upstream.conf`, validate with `nginx -t`, and run `nginx -s reload` (zero dropped requests).
+6. Refresh the Celery worker and stop the previous slot (retained for instant rollback via `--rollback`).
+
+**Rollback:** `./deploy/scripts/blue-green-deploy.sh --rollback` brings up the previous slot, checks `/api/health/`, and switches Nginx back.
+
+**Migration discipline:** Use expand-and-contract migrations so both blue and green can safely share PostgreSQL during cutover.
+
 ### ECS (Production Scale - Post-MVP)
 
 ```

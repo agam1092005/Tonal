@@ -339,8 +339,30 @@ GitHub Actions workflow automatically:
    - Or use AWS ALB with ACM certificate
 
 5. **Monitor health**
-   - Health check endpoint: `/api/health/`
+   - Health check endpoint: `/api/health/` (verifies live PostgreSQL and Redis ping; returns `503` if degraded)
    - Set up monitoring (CloudWatch, Datadog, etc.)
+
+### Blue-Green Zero-Downtime Deployment (Docker)
+
+Production uses two backend slots (`backend-blue` and `backend-green`) behind Nginx (`docker-compose.prod.yml`):
+
+```bash
+# First-time startup (starts on blue slot)
+docker compose -f docker-compose.prod.yml up -d db redis worker backend-blue nginx
+
+# Deploy a new release to the idle slot with health-check gating & zero-downtime switch
+./deploy/scripts/blue-green-deploy.sh
+
+# Instant rollback to the previous slot
+./deploy/scripts/blue-green-deploy.sh --rollback
+```
+
+How it works:
+1. Builds/pulls the new image for the idle slot (`blue` or `green`).
+2. Runs `python manage.py migrate --noinput` as a one-off job before switching traffic.
+3. Starts the idle slot and waits for `GET /api/health/` to succeed.
+4. Swaps `deploy/nginx/active-upstream.conf`, validates with `nginx -t`, and reloads Nginx (`nginx -s reload`).
+5. Refreshes the Celery worker and stops the previous slot (retained for fast rollback).
 
 ## Troubleshooting
 

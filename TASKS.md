@@ -522,12 +522,12 @@ Implement user registration, login, JWT authentication, and voice profile manage
 Integrate AWS Translate as primary service with fallback to open-source Helsinki-NLP OPUS MT. Implement caching to minimize API calls.
 
 ### Deliverables
-- [ ] AWS Translate API integration (boto3)
-- [ ] Helsinki-NLP OPUS MT fallback integration
-- [ ] Translation caching (Redis)
-- [ ] Translation service factory/wrapper
-- [ ] Latency monitoring and logging
-- [ ] Error handling and retry logic
+- [x] AWS Translate API integration (boto3)
+- [x] Helsinki-NLP OPUS MT fallback integration
+- [x] Translation caching (Redis)
+- [x] Translation service factory/wrapper
+- [x] Latency monitoring and logging
+- [x] Error handling and retry logic
 
 ### Implementation Steps
 
@@ -648,13 +648,13 @@ Integrate AWS Translate as primary service with fallback to open-source Helsinki
 Implement user-toggleable guardrails: sensitive data holds, register/tone control, and profanity sanitization. Sensitive data blocks TTS and waits for user approval.
 
 ### Deliverables
-- [ ] GuardrailSettings model (toggles for each rule type)
-- [ ] Sensitive data detector (regex-based)
-- [ ] Register/tone adjuster (formality heuristic)
-- [ ] Profanity detector + sanitizer (lexicon + LLM)
-- [ ] GuardrailAction model (audit trail)
-- [ ] Guardrail processing service
-- [ ] API endpoints for managing guardrail settings
+- [x] GuardrailSettings model (toggles for each rule type)
+- [x] Sensitive data detector (regex-based)
+- [x] Register/tone adjuster (formality heuristic)
+- [x] Profanity detector + sanitizer (lexicon + LLM)
+- [x] GuardrailAction model (audit trail)
+- [x] Guardrail processing service
+- [x] API endpoints for managing guardrail settings
 
 ### Implementation Steps
 
@@ -902,12 +902,12 @@ Implement user-toggleable guardrails: sensitive data holds, register/tone contro
 Integrate Google Cloud Text-to-Speech for MVP, with speaker embedding support for future Coqui XTTS v2 upgrade. Extract and store speaker embeddings from user voice samples.
 
 ### Deliverables
-- [ ] Google Cloud TTS API integration
-- [ ] Speaker embedding extraction service (Coqui speaker encoder)
-- [ ] TTS endpoint with speaker embedding support
-- [ ] Audio streaming response (chunked output)
-- [ ] Fallback TTS (simple voice if embedding not available)
-- [ ] Latency monitoring
+- [x] Google Cloud TTS API integration
+- [x] Speaker embedding extraction service (Coqui speaker encoder)
+- [x] TTS endpoint with speaker embedding support
+- [x] Audio streaming response (chunked output)
+- [x] Fallback TTS (simple voice if embedding not available)
+- [x] Latency monitoring
 
 ### Implementation Steps
 

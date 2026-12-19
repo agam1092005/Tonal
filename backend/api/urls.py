@@ -12,4 +12,12 @@ urlpatterns = [
     path("users/me", views.MeView.as_view(), name="me"),
     path("users/guardrails", views.GuardrailSettingsView.as_view(), name="guardrails"),
     path("users/voice-sample", views.VoiceSampleView.as_view(), name="voice_sample"),
+    path("translate", views.TranslationView.as_view(), name="translate"),
+    path("guardrails/check", views.GuardrailCheckView.as_view(), name="guardrail_check"),
+    path(
+        "guardrails/approve/<int:action_id>",
+        views.GuardrailApprovalView.as_view(),
+        name="guardrail_approve",
+    ),
+    path("tts", views.TTSView.as_view(), name="tts"),
 ]

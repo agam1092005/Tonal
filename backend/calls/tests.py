@@ -1,0 +1,205 @@
+"""Unit and API tests for Phase 2 services: Translation, Guardrails, TTS, and Speaker Embedding."""
+
+from unittest.mock import MagicMock, patch
+
+from django.test import TestCase
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from calls.models import Call, GuardrailAction
+from calls.services.guardrails import (
+    GuardrailProcessor,
+    ProfanityDetector,
+    RegisterAdjuster,
+    SensitiveDataDetector,
+)
+from calls.services.speaker_embedding import SpeakerEmbeddingService
+from calls.services.translation import TranslationService
+from calls.services.tts import TTSService
+from core.models import GuardrailSettings, User
+
+
+class TranslationServiceTests(TestCase):
+    """Tests for AWS Translate wrapper, Redis cache, and OPUS MT fallback."""
+
+    def test_cache_hit_skips_aws_call(self):
+        mock_aws = MagicMock()
+        mock_redis = MagicMock()
+        mock_redis.get.return_value = "नमस्ते".encode("utf-8")
+
+        service = TranslationService("en", "hi", translate_client=mock_aws, redis_client=mock_redis)
+        result = service.translate_with_metadata("Hello")
+
+        self.assertEqual(result["translated"], "नमस्ते")
+        self.assertTrue(result["cached"])
+        self.assertEqual(result["provider"], "cache")
+        mock_aws.translate_text.assert_not_called()
+
+    def test_aws_translate_success_and_caches(self):
+        mock_aws = MagicMock()
+        mock_aws.translate_text.return_value = {"TranslatedText": "आप कैसे हैं?"}
+        mock_redis = MagicMock()
+        mock_redis.get.return_value = None
+
+        service = TranslationService("en", "hi", translate_client=mock_aws, redis_client=mock_redis)
+        result = service.translate_with_metadata("How are you?")
+
+        self.assertEqual(result["translated"], "आप कैसे हैं?")
+        self.assertFalse(result["cached"])
+        self.assertEqual(result["provider"], "aws_translate")
+        mock_redis.setex.assert_called_once()
+
+    def test_aws_failure_uses_opus_fallback(self):
+        mock_aws = MagicMock()
+        mock_aws.translate_text.side_effect = RuntimeError("quota exceeded")
+        mock_redis = MagicMock()
+        mock_redis.get.return_value = None
+
+        service = TranslationService("en", "hi", translate_client=mock_aws, redis_client=mock_redis, max_retries=0)
+        with patch.object(service, "_fallback_translate", return_value="फॉलबैक अनुवाद"):
+            result = service.translate_with_metadata("Hello world")
+
+        self.assertEqual(result["translated"], "फॉलबैक अनुवाद")
+        self.assertEqual(result["provider"], "opus_mt")
+
+    def test_passthrough_same_language(self):
+        service = TranslationService("en", "en")
+        result = service.translate_with_metadata("Same language")
+        self.assertEqual(result["translated"], "Same language")
+        self.assertEqual(result["provider"], "passthrough")
+
+
+class GuardrailEngineTests(TestCase):
+    """Tests for sensitive data holds, register adjuster, and multilingual profanity filter."""
+
+    def test_sensitive_data_detector_and_mask(self):
+        detector = SensitiveDataDetector()
+        sample = "Email me at alice@example.com or call 9876543210, SSN 123-45-6789, price $99.50"
+        matches = detector.detect(sample)
+        names = {m[0] for m in matches}
+        self.assertTrue({"email", "phone", "ssn", "price"}.issubset(names))
+
+        masked = detector.mask(sample)
+        self.assertIn("[EMAIL]", masked)
+        self.assertIn("[PHONE]", masked)
+        self.assertIn("[SSN]", masked)
+        self.assertIn("[PRICE]", masked)
+
+    def test_register_adjuster_formal(self):
+        adjuster = RegisterAdjuster()
+        updated, changed = adjuster.adjust_tone("hey thanks yaar", "formal")
+        self.assertTrue(changed)
+        self.assertIn("Hello", updated)
+        self.assertIn("thank you", updated)
+        self.assertIn("जी", updated)
+
+    def test_profanity_detector_english_and_hindi(self):
+        detector = ProfanityDetector()
+        self.assertEqual(detector.detect("This is pure bullshit"), (True, "profanity"))
+        self.assertEqual(detector.detect("यह बिल्कुल बकवास है"), (True, "profanity"))
+        self.assertEqual(detector.detect("Good morning, let us begin"), (False, None))
+
+        sanitized_hi = detector.sanitize("यह बिल्कुल बकवास है")
+        self.assertNotIn("बकवास", sanitized_hi)
+        self.assertIn("****", sanitized_hi)
+
+    def test_guardrail_processor_records_actions_and_respects_toggles(self):
+        user = User.objects.create_user(email="guard@example.com", username="guard", password="pw")
+        call = Call.objects.create(user=user)
+        processor = GuardrailProcessor(user=user, call=call)
+
+        res = processor.process("hey my email is test@example.com")
+        self.assertTrue(res["holds_active"])
+        self.assertEqual(GuardrailAction.objects.filter(call=call).count(), 2)
+
+        # Disable sensitive data & register toggles
+        settings_obj = GuardrailSettings.objects.get(user=user)
+        settings_obj.sensitive_data_enabled = False
+        settings_obj.register_enabled = False
+        settings_obj.save()
+
+        processor_disabled = GuardrailProcessor(user=user, call=call)
+        res2 = processor_disabled.process("hey my email is test@example.com")
+        self.assertFalse(res2["holds_active"])
+        self.assertEqual(res2["actions"], [])
+
+
+class TTSAndEmbeddingServiceTests(TestCase):
+    """Tests for Google Cloud TTS wrapper and SpeakerEmbeddingService."""
+
+    def test_tts_synthesize_and_streaming(self):
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.audio_content = b"\x00" * 2500
+        mock_client.synthesize_speech.return_value = mock_response
+
+        service = TTSService(language_code="hi-IN", client=mock_client, chunk_size=1024)
+        chunks = list(service.synthesize_streaming("नमस्ते", user_id=1))
+
+        self.assertEqual(len(chunks), 3)
+        self.assertEqual(b"".join(chunks), b"\x00" * 2500)
+        mock_client.synthesize_speech.assert_called_once()
+
+    def test_speaker_embedding_missing_file_raises(self):
+        service = SpeakerEmbeddingService()
+        with self.assertRaises(FileNotFoundError):
+            service.extract_embedding("/tmp/does-not-exist-tonal.wav")
+
+
+class Phase2APITests(TestCase):
+    """Integration tests for Phase 2 REST endpoints."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(email="phase2@example.com", username="phase2", password="password123")
+        login_res = self.client.post(
+            "/api/auth/login",
+            {"email": "phase2@example.com", "password": "password123"},
+            format="json",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login_res.data['access']}")
+
+    @patch("api.views.TranslationService.translate_with_metadata")
+    def test_translate_endpoint(self, mock_translate):
+        mock_translate.return_value = {
+            "translated": "नमस्ते",
+            "provider": "aws_translate",
+            "cached": False,
+            "latency_ms": 12.5,
+        }
+        res = self.client.post(
+            "/api/translate",
+            {"text": "Hello", "source_lang": "en", "target_lang": "hi"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["translated"], "नमस्ते")
+        self.assertEqual(res.data["provider"], "aws_translate")
+
+    def test_guardrail_check_and_approve_flow(self):
+        call = Call.objects.create(user=self.user)
+        check_res = self.client.post(
+            "/api/guardrails/check",
+            {"text": "My phone is 9876543210", "call_id": str(call.id)},
+            format="json",
+        )
+        self.assertEqual(check_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(check_res.data["holds_active"])
+        action_id = check_res.data["actions"][0]["id"]
+
+        approve_res = self.client.post(f"/api/guardrails/approve/{action_id}")
+        self.assertEqual(approve_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(approve_res.data["user_approved"])
+        self.assertTrue(GuardrailAction.objects.get(id=action_id).user_approved)
+
+    @patch("api.views.TTSService.synthesize_streaming")
+    def test_tts_endpoint_streams_audio(self, mock_stream):
+        mock_stream.return_value = iter([b"chunk1", b"chunk2"])
+        res = self.client.post(
+            "/api/tts",
+            {"text": "Hello", "language": "en-US"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res["Content-Type"], "audio/linear16")
+        self.assertEqual(b"".join(res.streaming_content), b"chunk1chunk2")

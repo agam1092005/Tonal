@@ -367,8 +367,16 @@ Compose File (docker-compose.yml):
 
 Health Check:
   - Endpoint: GET /api/health/
-  - Response: {status: "ok", db: "connected", redis: "connected"}
+  - Response: {status: "ok", db: "connected", redis: "connected"} (live DB + Redis ping, 503 if degraded)
   - Interval: 30s
+
+Blue-Green Production Deployment:
+  - Compose File: docker-compose.prod.yml (backend-blue, backend-green, nginx, db, redis, worker)
+  - Reverse Proxy: nginx:1.25-alpine with HTTP + WebSocket upgrade headers (`deploy/nginx/nginx.conf`)
+  - Upstream Switch: `deploy/nginx/active-upstream.conf` swapped between `upstream-blue.conf` and `upstream-green.conf`
+  - Automation Script: `deploy/scripts/blue-green-deploy.sh` (supports `--rollback`)
+  - Zero-Downtime Gate: Health check on idle slot must pass before `nginx -s reload`
+  - Migrations: One-off `migrate --noinput` job prior to cutover (expand-and-contract compatible)
 ```
 
 ### Hosting & Scaling

@@ -11,7 +11,13 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import authenticate
 from django.conf import settings
 from django.db import connection
+from django.http import StreamingHttpResponse
+from django.shortcuts import get_object_or_404
 from core.models import GuardrailSettings, VoiceProfile
+from calls.models import Call, GuardrailAction
+from calls.services.guardrails import GuardrailProcessor
+from calls.services.translation import TranslationService
+from calls.services.tts import TTSService
 from calls.tasks import extract_voice_embedding
 from .serializers import UserRegistrationSerializer, UserSerializer, GuardrailSettingsSerializer, VoiceSampleSerializer
 
@@ -157,3 +163,98 @@ class VoiceSampleView(APIView):
         extract_voice_embedding.delay(request.user.id, file_path)
 
         return Response({"status": "uploaded", "path": file_path}, status=status.HTTP_200_OK)
+
+
+class TranslationView(APIView):
+    """Translate text between supported languages with caching and fallback."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        text = request.data.get("text")
+        source_lang = request.data.get("source_lang", "en")
+        target_lang = request.data.get("target_lang", "hi")
+
+        if not text:
+            return Response({"error": "text required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        service = TranslationService(source_lang=source_lang, target_lang=target_lang)
+        result = service.translate_with_metadata(text)
+
+        return Response(
+            {
+                "original": text,
+                "translated": result["translated"],
+                "source_lang": service.source_lang,
+                "target_lang": service.target_lang,
+                "provider": result["provider"],
+                "cached": result["cached"],
+                "latency_ms": result["latency_ms"],
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class GuardrailCheckView(APIView):
+    """Evaluate text against the authenticated user's guardrail settings."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        text = request.data.get("text")
+        if text is None or text == "":
+            return Response({"error": "text required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        call = None
+        call_id = request.data.get("call_id")
+        if call_id:
+            call = get_object_or_404(Call, id=call_id, user=request.user)
+
+        target_register = request.data.get("target_register", "formal")
+        processor = GuardrailProcessor(user=request.user, call=call)
+        result = processor.process(text, target_register=target_register)
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class GuardrailApprovalView(APIView):
+    """Approve a held guardrail action belonging to the authenticated user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, action_id):
+        action = get_object_or_404(GuardrailAction, id=action_id, call__user=request.user)
+        action.user_approved = True
+        action.save(update_fields=["user_approved"])
+        return Response(
+            {"id": action.id, "status": "approved", "user_approved": True},
+            status=status.HTTP_200_OK,
+        )
+
+
+class TTSView(APIView):
+    """Synthesize speech and stream LINEAR16 PCM audio chunks."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        text = request.data.get("text")
+        if not text:
+            return Response({"error": "text required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        language = request.data.get("language", "en-US")
+        user_id = request.user.id if request.data.get("use_user_voice") else None
+
+        service = TTSService(language_code=language)
+        try:
+            audio_chunks = list(service.synthesize_streaming(text, user_id=user_id))
+        except Exception as exc:
+            return Response(
+                {"error": f"TTS synthesis failed: {str(exc)}"},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        return StreamingHttpResponse(
+            iter(audio_chunks),
+            content_type="audio/linear16",
+            headers={"Content-Disposition": 'attachment; filename="speech.wav"'},
+        )

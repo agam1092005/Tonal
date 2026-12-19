@@ -19,6 +19,7 @@
 5. **Profanity Detection:** Multilingual lexicon + lightweight LLM rewrite (not TextRank)
 6. **Audio Output:** v1 = local preview only; v1.1 adds virtual microphone (BlackHole/VB-Cable)
 7. **Evaluation:** Dedicated benchmarking task with 50+ test cases before integration testing
+8. **Deployment Strategy:** Zero-downtime **Blue-Green deployment in Docker** (`backend-blue` / `backend-green` behind Nginx) with health-check gating (`/api/health/` verifying DB + Redis), one-off backward-compatible migrations, and instant `--rollback` support
 
 ---
 

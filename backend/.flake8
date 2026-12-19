@@ -11,4 +11,6 @@ exclude =
     *.egg-info
 ignore = 
     # Allow line break before binary operator (W503 conflicts with PEP 8)
-    W503
+    W503,
+    # Whitespace before ':' in slices (conflicts with black formatting)
+    E203

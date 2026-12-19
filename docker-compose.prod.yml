@@ -1,0 +1,137 @@
+# Production Docker Compose with Blue-Green Deployment for Tonal backend.
+# Usage:
+#   Initial start:  docker compose -f docker-compose.prod.yml up -d db redis worker backend-blue nginx
+#   Deploy update:  ./deploy/scripts/blue-green-deploy.sh
+
+services:
+  db:
+    image: postgres:14-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-tonal}
+      POSTGRES_USER: ${DB_USER:-tonal_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-tonal_user} -d ${DB_NAME:-tonal}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tonal-net
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tonal-net
+
+  backend-blue:
+    image: ${BACKEND_IMAGE:-tonal-backend:latest}
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DEPLOYMENT_COLOR: blue
+      DATABASE_URL: postgresql://${DB_USER:-tonal_user}:${DB_PASSWORD}@db:5432/${DB_NAME:-tonal}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    volumes:
+      - media:/app/media
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - tonal-net
+
+  backend-green:
+    image: ${BACKEND_IMAGE:-tonal-backend:latest}
+    build: .
+    restart: unless-stopped
+    profiles: ["green"]
+    env_file:
+      - .env
+    environment:
+      DEPLOYMENT_COLOR: green
+      DATABASE_URL: postgresql://${DB_USER:-tonal_user}:${DB_PASSWORD}@db:5432/${DB_NAME:-tonal}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    volumes:
+      - media:/app/media
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - tonal-net
+
+  worker:
+    image: ${BACKEND_IMAGE:-tonal-backend:latest}
+    build: .
+    restart: unless-stopped
+    command: celery -A config worker -l info --concurrency=4
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-tonal_user}:${DB_PASSWORD}@db:5432/${DB_NAME:-tonal}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    volumes:
+      - media:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - tonal-net
+
+  nginx:
+    image: nginx:1.25-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/nginx/active-upstream.conf:/etc/nginx/conf.d/active-upstream.inc:ro
+    depends_on:
+      - backend-blue
+    networks:
+      - tonal-net
+
+volumes:
+  pgdata:
+  redisdata:
+  media:
+
+networks:
+  tonal-net:
+    driver: bridge
