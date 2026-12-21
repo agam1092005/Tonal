@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  Activity,
   Check,
   GitBranch,
   LayoutDashboard,
@@ -8,7 +7,6 @@ import {
   PhoneCall,
   RefreshCw,
   ShieldAlert,
-  ShieldCheck,
   Users,
 } from "lucide-react";
 import { DEMO_CALLS, DEMO_LOGS, DEMO_OVERVIEW, DEMO_RBAC, DEMO_USERS } from "./mockData";
@@ -16,16 +14,16 @@ import { AdminUser, AuditLog, Role } from "./types";
 
 type Tab = "overview" | "calls" | "guardrails" | "rbac" | "deployments";
 
-const ROLE_PILL: Record<Role, string> = {
-  owner: "pill-indigo",
-  admin: "pill-blue",
-  reviewer: "pill-amber",
-  operator: "pill-green",
-  viewer: "pill-neutral",
+const ROLE_BADGE: Record<Role, string> = {
+  owner: "badge-accent",
+  admin: "badge-ok",
+  reviewer: "badge-warn",
+  operator: "badge-neutral",
+  viewer: "badge-neutral",
 };
 
 function shortId(id: string) {
-  return `${id.slice(0, 8)}…${id.slice(-4)}`;
+  return `${id.slice(0, 8)}-${id.slice(-4)}`;
 }
 
 function fmtTime(iso: string) {
@@ -79,122 +77,177 @@ export default function App() {
     setLogs((prev) => prev.map((l) => (l.id === id ? { ...l, user_approved: approved } : l)));
   };
 
-  const navTitle: Record<Tab, string> = {
-    overview: "Overview",
-    calls: "Calls & Sessions",
-    guardrails: "Guardrails & HITL Queue",
-    rbac: "Users & RBAC Matrix",
-    deployments: "Blue-Green Deployments",
+  const navMeta: Record<Tab, { title: string; desc: string }> = {
+    overview: {
+      title: "Overview",
+      desc: "Live translation activity, guardrail holds, and deployment status.",
+    },
+    calls: {
+      title: "Calls",
+      desc: "Searchable call sessions with transcript turns and note sync state.",
+    },
+    guardrails: {
+      title: "Guardrails",
+      desc: "PII-masked audit queue for sensitive holds, sanitizations, and rephrases.",
+    },
+    rbac: {
+      title: "Users and access",
+      desc: "Manage team roles and inspect the permission matrix synced from core/rbac.py.",
+    },
+    deployments: {
+      title: "Deployments",
+      desc: "Zero-downtime Docker Blue-Green slots gated by database and Redis health.",
+    },
   };
 
   return (
-    <div className="app-shell">
+    <div className="shell">
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">T</div>
-          <span className="brand-name">Tonal AI</span>
-          <span className="brand-tag">Ops</span>
+          <span className="brand-title">Tonal AI</span>
         </div>
 
-        <nav className="nav-group">
-          <div className="nav-label">Platform</div>
-          <button className={`nav-item ${tab === "overview" ? "active" : ""}`} onClick={() => setTab("overview")}>
-            <LayoutDashboard size={14} /> Overview
+        <nav className="nav-section" aria-label="Platform">
+          <div className="nav-heading">Platform</div>
+          <button
+            className={`nav-btn ${tab === "overview" ? "is-active" : ""}`}
+            onClick={() => setTab("overview")}
+          >
+            <LayoutDashboard size={15} /> Overview
           </button>
-          <button className={`nav-item ${tab === "calls" ? "active" : ""}`} onClick={() => setTab("calls")}>
-            <PhoneCall size={14} /> Calls & Sessions
+          <button
+            className={`nav-btn ${tab === "calls" ? "is-active" : ""}`}
+            onClick={() => setTab("calls")}
+          >
+            <PhoneCall size={15} /> Calls
           </button>
-          <button className={`nav-item ${tab === "guardrails" ? "active" : ""}`} onClick={() => setTab("guardrails")}>
-            <ShieldAlert size={14} /> Guardrails & HITL
-            {pendingHolds > 0 && <span className="nav-badge">{pendingHolds}</span>}
+          <button
+            className={`nav-btn ${tab === "guardrails" ? "is-active" : ""}`}
+            onClick={() => setTab("guardrails")}
+          >
+            <ShieldAlert size={15} /> Guardrails
+            {pendingHolds > 0 && <span className="nav-count">{pendingHolds}</span>}
           </button>
         </nav>
 
-        <nav className="nav-group">
-          <div className="nav-label">Governance</div>
-          <button className={`nav-item ${tab === "rbac" ? "active" : ""}`} onClick={() => setTab("rbac")}>
-            <Users size={14} /> Users & RBAC
+        <nav className="nav-section" aria-label="Governance">
+          <div className="nav-heading">Governance</div>
+          <button
+            className={`nav-btn ${tab === "rbac" ? "is-active" : ""}`}
+            onClick={() => setTab("rbac")}
+          >
+            <Users size={15} /> Users and access
           </button>
-          <button className={`nav-item ${tab === "deployments" ? "active" : ""}`} onClick={() => setTab("deployments")}>
-            <GitBranch size={14} /> Deployments
+          <button
+            className={`nav-btn ${tab === "deployments" ? "is-active" : ""}`}
+            onClick={() => setTab("deployments")}
+          >
+            <GitBranch size={15} /> Deployments
           </button>
         </nav>
 
-        <div className="sidebar-footer">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 6px" }}>
-            <span style={{ fontSize: 11, color: "var(--text-dim)" }}>Active Slot</span>
-            <span className={`pill ${liveSlot === "green" ? "pill-green" : "pill-blue"} mono`}>
-              <span className="dot" /> prod-{liveSlot}
-            </span>
+        <div className="sidebar-foot">
+          <div className="foot-row">
+            <span>Active slot</span>
+            <span className="badge badge-ok mono">prod-{liveSlot}</span>
           </div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 6px" }}>
-            <span style={{ fontSize: 11, color: "var(--text-dim)" }}>Role</span>
-            <span className="pill pill-indigo">owner</span>
+          <div className="foot-row">
+            <span>Signed in as</span>
+            <span className="badge badge-accent">owner</span>
           </div>
         </div>
       </aside>
 
-      <div className="main-area">
+      <div className="workspace">
         <header className="topbar">
-          <div className="topbar-title">{navTitle[tab]}</div>
-          <div className="topbar-right">
-            <span className="pill pill-green">
-              <Activity size={11} /> DB connected
-            </span>
-            <span className="pill pill-neutral mono">v1.0.0 · preview</span>
+          <div className="topbar-title">{navMeta[tab].title}</div>
+          <div className="topbar-meta">
+            <span className="badge badge-ok">Database connected</span>
+            <span className="badge badge-neutral mono">v1.0.0</span>
           </div>
         </header>
 
-        <main className="content">
+        <main className="container">
+          <div className="page-intro">
+            <div>
+              <h1 className="page-heading">{navMeta[tab].title}</h1>
+              <p className="page-desc">{navMeta[tab].desc}</p>
+            </div>
+            {tab === "calls" && (
+              <input
+                className="input"
+                type="search"
+                placeholder="Search by ID, email, or pair"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                aria-label="Search calls"
+              />
+            )}
+            {tab === "deployments" && (
+              <button
+                className="btn btn-primary"
+                onClick={() => setLiveSlot((s) => (s === "green" ? "blue" : "green"))}
+              >
+                <RefreshCw size={13} />
+                Preview cutover to {liveSlot === "green" ? "blue" : "green"}
+              </button>
+            )}
+          </div>
+
           {tab === "overview" && (
             <>
-              <div className="kpi-grid">
-                <div className="card">
-                  <div className="kpi-label">Active Calls</div>
-                  <div className="kpi-value">{DEMO_OVERVIEW.kpis.active_calls}</div>
-                  <div className="kpi-sub">{DEMO_OVERVIEW.kpis.completed_calls} completed</div>
+              <section className="metrics-strip" aria-label="Key metrics">
+                <div className="metric-cell">
+                  <div className="metric-label">Active calls</div>
+                  <div className="metric-value">{DEMO_OVERVIEW.kpis.active_calls}</div>
+                  <div className="metric-note">{DEMO_OVERVIEW.kpis.completed_calls} completed</div>
                 </div>
-                <div className="card">
-                  <div className="kpi-label">Pending HITL Holds</div>
-                  <div className="kpi-value" style={{ color: pendingHolds > 0 ? "var(--amber)" : "var(--emerald)" }}>
+                <div className="metric-cell">
+                  <div className="metric-label">Pending holds</div>
+                  <div className={`metric-value ${pendingHolds > 0 ? "is-warn" : ""}`}>
                     {pendingHolds}
                   </div>
-                  <div className="kpi-sub">{DEMO_OVERVIEW.kpis.total_holds} total holds</div>
+                  <div className="metric-note">{DEMO_OVERVIEW.kpis.total_holds} total recorded</div>
                 </div>
-                <div className="card">
-                  <div className="kpi-label">Translated Turns</div>
-                  <div className="kpi-value">{DEMO_OVERVIEW.kpis.total_turns.toLocaleString()}</div>
-                  <div className="kpi-sub">{DEMO_OVERVIEW.kpis.sanitizations} sanitized</div>
+                <div className="metric-cell">
+                  <div className="metric-label">Translated turns</div>
+                  <div className="metric-value">
+                    {DEMO_OVERVIEW.kpis.total_turns.toLocaleString()}
+                  </div>
+                  <div className="metric-note">{DEMO_OVERVIEW.kpis.sanitizations} sanitized</div>
                 </div>
-                <div className="card">
-                  <div className="kpi-label">Synced Notes</div>
-                  <div className="kpi-value">{DEMO_OVERVIEW.kpis.synced_notes}</div>
-                  <div className="kpi-sub">{DEMO_OVERVIEW.kpis.approved_notes} approved</div>
+                <div className="metric-cell">
+                  <div className="metric-label">Synced notes</div>
+                  <div className="metric-value">{DEMO_OVERVIEW.kpis.synced_notes}</div>
+                  <div className="metric-note">{DEMO_OVERVIEW.kpis.approved_notes} approved</div>
                 </div>
-                <div className="card">
-                  <div className="kpi-label">Est. API Spend</div>
-                  <div className="kpi-value">${DEMO_OVERVIEW.kpis.estimated_cost_usd.toFixed(2)}</div>
-                  <div className="kpi-sub">Translate + TTS</div>
+                <div className="metric-cell">
+                  <div className="metric-label">Estimated spend</div>
+                  <div className="metric-value">
+                    ${DEMO_OVERVIEW.kpis.estimated_cost_usd.toFixed(2)}
+                  </div>
+                  <div className="metric-note">Translate and TTS</div>
                 </div>
-              </div>
+              </section>
 
-              <div className="grid-2">
-                <div className="card">
-                  <div className="section-header">
+              <div className="split-grid">
+                <section className="panel">
+                  <div className="panel-head">
                     <div>
-                      <div className="section-title">Recent Call Sessions</div>
-                      <div className="section-sub">Latest EN ↔ HI streaming sessions</div>
+                      <h2 className="panel-title">Recent calls</h2>
+                      <p className="panel-sub">Latest English and Hindi streaming sessions</p>
                     </div>
                     <button className="btn" onClick={() => setTab("calls")}>
                       View all
                     </button>
                   </div>
-                  <div className="table-wrap">
+                  <div className="table-scroll">
                     <table>
                       <thead>
                         <tr>
                           <th>Call ID</th>
-                          <th>User</th>
+                          <th>Operator</th>
                           <th>Pair</th>
                           <th>Status</th>
                           <th>Note</th>
@@ -205,14 +258,26 @@ export default function App() {
                           <tr key={c.id}>
                             <td className="mono">{shortId(c.id)}</td>
                             <td>{c.user_email}</td>
-                            <td className="mono">{c.source_language}↔{c.target_language}</td>
+                            <td className="mono">
+                              {c.source_language} to {c.target_language}
+                            </td>
                             <td>
-                              <span className={`pill ${c.status === "active" ? "pill-green" : "pill-neutral"}`}>
+                              <span
+                                className={`badge ${c.status === "active" ? "badge-ok" : "badge-neutral"}`}
+                              >
                                 {c.status}
                               </span>
                             </td>
                             <td>
-                              <span className={`pill ${c.note_status === "approved" ? "pill-indigo" : c.note_status === "pending" ? "pill-amber" : "pill-neutral"}`}>
+                              <span
+                                className={`badge ${
+                                  c.note_status === "approved"
+                                    ? "badge-accent"
+                                    : c.note_status === "pending"
+                                    ? "badge-warn"
+                                    : "badge-neutral"
+                                }`}
+                              >
                                 {c.note_status}
                               </span>
                             </td>
@@ -221,67 +286,56 @@ export default function App() {
                       </tbody>
                     </table>
                   </div>
-                </div>
+                </section>
 
-                <div className="card">
-                  <div className="section-header">
+                <section className="panel">
+                  <div className="panel-head">
                     <div>
-                      <div className="section-title">Blue-Green Status</div>
-                      <div className="section-sub">Zero-downtime Docker slots</div>
+                      <h2 className="panel-title">Blue-Green slots</h2>
+                      <p className="panel-sub">Traffic routing behind Nginx</p>
                     </div>
                     <button className="btn" onClick={() => setTab("deployments")}>
                       Manage
                     </button>
                   </div>
-                  <div style={{ display: "grid", gap: 8 }}>
+                  <div className="slot-list">
                     {(["green", "blue"] as const).map((slot) => {
                       const active = liveSlot === slot;
                       return (
-                        <div key={slot} className={`slot-card ${active ? "live" : ""}`}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                            <strong className="mono" style={{ fontSize: 12 }}>backend-{slot}</strong>
-                            <span className={`pill ${active ? "pill-green" : "pill-neutral"}`}>
-                              <span className="dot" /> {active ? "active" : "standby"}
+                        <div key={slot} className={`slot-row ${active ? "is-live" : ""}`}>
+                          <div className="slot-top">
+                            <span className="mono">backend-{slot}</span>
+                            <span className={`badge ${active ? "badge-ok" : "badge-neutral"}`}>
+                              {active ? "Active" : "Standby"}
                             </span>
                           </div>
-                          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                            Health: /api/health/ · {active ? "Serving live HTTP + WS traffic" : "Warm rollback target"}
+                          <div className="slot-meta">
+                            {active
+                              ? "Serving live HTTP and WebSocket traffic."
+                              : "Warm rollback target ready on cutover."}
                           </div>
                         </div>
                       );
                     })}
                   </div>
-                </div>
+                </section>
               </div>
             </>
           )}
 
           {tab === "calls" && (
-            <div className="card">
-              <div className="section-header">
-                <div>
-                  <div className="section-title">Call Sessions</div>
-                  <div className="section-sub">Filter by UUID, email, or language pair</div>
-                </div>
-                <input
-                  className="input"
-                  placeholder="Search calls..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  style={{ width: 220 }}
-                />
-              </div>
-              <div className="table-wrap">
+            <section className="panel">
+              <div className="table-scroll">
                 <table>
                   <thead>
                     <tr>
                       <th>Call ID</th>
-                      <th>User</th>
+                      <th>Operator</th>
                       <th>Pair</th>
                       <th>Turns</th>
                       <th>Holds</th>
                       <th>Status</th>
-                      <th>Note / Notion</th>
+                      <th>Note</th>
                       <th>Started</th>
                     </tr>
                   </thead>
@@ -290,51 +344,67 @@ export default function App() {
                       <tr key={c.id}>
                         <td className="mono">{shortId(c.id)}</td>
                         <td>{c.user_email}</td>
-                        <td className="mono">{c.source_language} → {c.target_language}</td>
-                        <td className="mono">{c.turn_count}</td>
-                        <td className="mono">{c.hold_count}</td>
+                        <td className="mono">
+                          {c.source_language} to {c.target_language}
+                        </td>
+                        <td className="num">{c.turn_count}</td>
+                        <td className="num">{c.hold_count}</td>
                         <td>
-                          <span className={`pill ${c.status === "active" ? "pill-green" : "pill-neutral"}`}>
+                          <span
+                            className={`badge ${c.status === "active" ? "badge-ok" : "badge-neutral"}`}
+                          >
                             {c.status}
                           </span>
                         </td>
                         <td>
-                          <span className={`pill ${c.notion_page_id ? "pill-blue" : c.note_status === "pending" ? "pill-amber" : "pill-neutral"}`}>
+                          <span
+                            className={`badge ${
+                              c.notion_page_id
+                                ? "badge-accent"
+                                : c.note_status === "pending"
+                                ? "badge-warn"
+                                : "badge-neutral"
+                            }`}
+                          >
                             {c.notion_page_id ? "synced" : c.note_status}
                           </span>
                         </td>
-                        <td style={{ color: "var(--text-muted)" }}>{fmtTime(c.start_time)}</td>
+                        <td className="text-muted">{fmtTime(c.start_time)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </div>
+            </section>
           )}
 
           {tab === "guardrails" && (
-            <div className="card">
-              <div className="section-header">
+            <section className="panel">
+              <div className="panel-head">
                 <div>
-                  <div className="section-title">Guardrail Audit & HITL Approval Queue</div>
-                  <div className="section-sub">All payloads are PII-masked before display or sync</div>
+                  <h2 className="panel-title">Audit queue</h2>
+                  <p className="panel-sub">All payloads are PII-masked before review or sync</p>
                 </div>
-                <div className="filter-row">
+                <div className="filter-bar" role="group" aria-label="Filter guardrail actions">
                   {(["all", "hold", "sanitize", "rephrase"] as const).map((f) => (
-                    <button key={f} className={`chip ${logFilter === f ? "active" : ""}`} onClick={() => setLogFilter(f)}>
-                      {f}
+                    <button
+                      key={f}
+                      className={`filter-btn ${logFilter === f ? "is-active" : ""}`}
+                      onClick={() => setLogFilter(f)}
+                    >
+                      {f.charAt(0).toUpperCase() + f.slice(1)}
                     </button>
                   ))}
                 </div>
               </div>
-              <div className="table-wrap">
+              <div className="table-scroll">
                 <table>
                   <thead>
                     <tr>
                       <th>Action</th>
                       <th>Reason</th>
-                      <th>User</th>
-                      <th>Masked Output</th>
+                      <th>Operator</th>
+                      <th>Masked output</th>
                       <th>State</th>
                       <th>Review</th>
                     </tr>
@@ -344,31 +414,39 @@ export default function App() {
                       <tr key={l.id}>
                         <td>
                           <span
-                            className={`pill ${
+                            className={`badge ${
                               l.action_type === "hold"
-                                ? "pill-amber"
+                                ? "badge-warn"
                                 : l.action_type === "sanitize"
-                                ? "pill-rose"
-                                : "pill-blue"
+                                ? "badge-danger"
+                                : "badge-accent"
                             }`}
                           >
                             {l.action_type}
                           </span>
                         </td>
-                        <td className="mono" style={{ fontSize: 11 }}>{l.reason}</td>
+                        <td className="mono">{l.reason}</td>
                         <td>{l.user_email}</td>
-                        <td style={{ maxWidth: 320, color: "var(--text-muted)" }}>{l.result_masked}</td>
+                        <td className="text-muted">{l.result_masked}</td>
                         <td>
-                          <span className={`pill ${l.user_approved ? "pill-green" : "pill-amber"}`}>
-                            {l.user_approved ? "approved" : "pending"}
+                          <span
+                            className={`badge ${l.user_approved ? "badge-ok" : "badge-warn"}`}
+                          >
+                            {l.user_approved ? "Approved" : "Pending"}
                           </span>
                         </td>
                         <td>
-                          <div style={{ display: "flex", gap: 6 }}>
-                            <button className="btn btn-approve" onClick={() => handleHoldDecision(l.id, true)}>
+                          <div className="action-group">
+                            <button
+                              className="btn btn-ok"
+                              onClick={() => handleHoldDecision(l.id, true)}
+                            >
                               Approve
                             </button>
-                            <button className="btn btn-block" onClick={() => handleHoldDecision(l.id, false)}>
+                            <button
+                              className="btn btn-danger"
+                              onClick={() => handleHoldDecision(l.id, false)}
+                            >
                               Block
                             </button>
                           </div>
@@ -378,29 +456,29 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
-            </div>
+            </section>
           )}
 
           {tab === "rbac" && (
             <>
-              <div className="card">
-                <div className="section-header">
+              <section className="panel">
+                <div className="panel-head">
                   <div>
-                    <div className="section-title">User Directory</div>
-                    <div className="section-sub">Assign roles and manage account access</div>
+                    <h2 className="panel-title">User directory</h2>
+                    <p className="panel-sub">Assign roles and manage account status</p>
                   </div>
-                  <span className="pill pill-neutral mono">{users.length} users</span>
+                  <span className="badge badge-neutral num">{users.length} users</span>
                 </div>
-                <div className="table-wrap">
+                <div className="table-scroll">
                   <table>
                     <thead>
                       <tr>
                         <th>Email</th>
                         <th>Role</th>
-                        <th>Voice Sample</th>
+                        <th>Voice sample</th>
                         <th>Calls</th>
                         <th>Status</th>
-                        <th>Action</th>
+                        <th>Account</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -410,6 +488,7 @@ export default function App() {
                           <td>
                             <select
                               className="select"
+                              aria-label={`Role for ${u.email}`}
                               value={u.role}
                               onChange={(e) => handleRoleChange(u.id, e.target.value as Role)}
                             >
@@ -421,14 +500,16 @@ export default function App() {
                             </select>
                           </td>
                           <td>
-                            <span className={`pill ${u.has_voice_profile ? "pill-green" : "pill-neutral"}`}>
-                              {u.has_voice_profile ? "uploaded" : "none"}
+                            <span
+                              className={`badge ${u.has_voice_profile ? "badge-ok" : "badge-neutral"}`}
+                            >
+                              {u.has_voice_profile ? "Uploaded" : "None"}
                             </span>
                           </td>
-                          <td className="mono">{u.call_count}</td>
+                          <td className="num">{u.call_count}</td>
                           <td>
-                            <span className={`pill ${u.is_active ? "pill-green" : "pill-rose"}`}>
-                              {u.is_active ? "active" : "disabled"}
+                            <span className={`badge ${u.is_active ? "badge-ok" : "badge-danger"}`}>
+                              {u.is_active ? "Active" : "Disabled"}
                             </span>
                           </td>
                           <td>
@@ -441,26 +522,24 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
-              </div>
+              </section>
 
-              <div className="card">
-                <div className="section-header">
+              <section className="panel">
+                <div className="panel-head">
                   <div>
-                    <div className="section-title">Role-Based Access Control Matrix</div>
-                    <div className="section-sub">Synced with backend <span className="mono">core/rbac.py</span></div>
+                    <h2 className="panel-title">Permission matrix</h2>
+                    <p className="panel-sub">12 permissions across 5 roles</p>
                   </div>
-                  <span className="pill pill-indigo">
-                    <ShieldCheck size={11} /> 12 permissions × 5 roles
-                  </span>
+                  <span className="badge badge-accent">Enforced in core/rbac.py</span>
                 </div>
-                <div className="table-wrap">
+                <div className="table-scroll">
                   <table>
                     <thead>
                       <tr>
                         <th>Permission</th>
                         {DEMO_RBAC.roles.map((r) => (
-                          <th key={r} style={{ textAlign: "center" }}>
-                            <span className={`pill ${ROLE_PILL[r]}`}>{r}</span>
+                          <th key={r} className="th-center">
+                            <span className={`badge ${ROLE_BADGE[r]}`}>{r}</span>
                           </th>
                         ))}
                       </tr>
@@ -469,15 +548,20 @@ export default function App() {
                       {DEMO_RBAC.permissions.map((perm) => (
                         <tr key={perm.key}>
                           <td>
-                            <div style={{ fontWeight: 500 }}>{perm.label}</div>
-                            <div style={{ fontSize: 11, color: "var(--text-dim)" }}>{perm.description}</div>
+                            <div className="stack-sm">
+                              <span>{perm.label}</span>
+                              <span className="text-dim">{perm.description}</span>
+                            </div>
                           </td>
                           {DEMO_RBAC.roles.map((role) => {
                             const allowed = DEMO_RBAC.matrix[role]?.[perm.key];
                             return (
-                              <td key={role} style={{ textAlign: "center" }}>
-                                <span className={`matrix-check ${allowed ? "yes" : "no"}`}>
-                                  {allowed ? <Check size={12} /> : <Minus size={12} />}
+                              <td key={role} className="td-center">
+                                <span
+                                  className={`perm-cell ${allowed ? "yes" : "no"}`}
+                                  aria-label={allowed ? "Allowed" : "Denied"}
+                                >
+                                  {allowed ? <Check size={13} /> : <Minus size={13} />}
                                 </span>
                               </td>
                             );
@@ -487,53 +571,37 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
-              </div>
+              </section>
             </>
           )}
 
           {tab === "deployments" && (
-            <div className="card">
-              <div className="section-header">
-                <div>
-                  <div className="section-title">Blue-Green Docker Deployment</div>
-                  <div className="section-sub">Nginx upstream cutover gated by live DB + Redis health checks</div>
-                </div>
-                <button
-                  className="btn btn-primary"
-                  onClick={() => setLiveSlot((s) => (s === "green" ? "blue" : "green"))}
-                >
-                  <RefreshCw size={12} /> Simulate cutover to {liveSlot === "green" ? "blue" : "green"}
-                </button>
-              </div>
-              <div className="grid-2" style={{ marginBottom: 14 }}>
+            <section className="panel">
+              <div className="slot-grid">
                 {(["blue", "green"] as const).map((slot) => {
                   const active = liveSlot === slot;
                   return (
-                    <div key={slot} className={`slot-card ${active ? "live" : ""}`}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div key={slot} className={`slot-row ${active ? "is-live" : ""}`}>
+                      <div className="slot-top">
                         <strong className="mono">prod-{slot}</strong>
-                        <span className={`pill ${active ? "pill-green" : "pill-neutral"}`}>
-                          <span className="dot" /> {active ? "LIVE" : "INACTIVE"}
+                        <span className={`badge ${active ? "badge-ok" : "badge-neutral"}`}>
+                          {active ? "Active" : "Inactive"}
                         </span>
                       </div>
-                      <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                        Container: <span className="mono">backend-{slot}:8000</span>
-                      </div>
-                      <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                        Health Gate: <span className="mono">GET /api/health/</span>
-                      </div>
+                      <div className="slot-meta mono">backend-{slot}:8000</div>
+                      <div className="slot-meta">Health gate: GET /api/health/</div>
                     </div>
                   );
                 })}
               </div>
-              <div className="code-block">
+              <pre className="code-surface">
 {`# Deploy new release to idle slot with zero-downtime Nginx reload
 ./deploy/scripts/blue-green-deploy.sh
 
 # Instant rollback to previous slot
 ./deploy/scripts/blue-green-deploy.sh --rollback`}
-              </div>
-            </div>
+              </pre>
+            </section>
           )}
         </main>
       </div>
