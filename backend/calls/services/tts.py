@@ -50,7 +50,6 @@ class TTSService:
         voice = texttospeech.VoiceSelectionParams(
             language_code=self.language_code,
             name=voice_name,
-            ssml_gender=texttospeech.SsmlVoiceGender.FEMALE,
         )
         audio_config = texttospeech.AudioConfig(
             audio_encoding=texttospeech.AudioEncoding.LINEAR16,

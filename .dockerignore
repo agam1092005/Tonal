@@ -5,6 +5,8 @@
 .github/
 .env
 .env.*
+backend/gcp-tts-key.json
+*-key.json
 *.egg-info/
 **/dist/
 **/build/

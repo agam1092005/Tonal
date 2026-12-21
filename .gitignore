@@ -77,3 +77,5 @@ yarn-error.log*
 .agents/tasks/review.json
 .agents/tasks/review.md
 !frontend/src/lib/
+backend/gcp-tts-key.json
+*-key.json
