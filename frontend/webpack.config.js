@@ -2,6 +2,10 @@ const path = require("path");
 const CopyPlugin = require("copy-webpack-plugin");
 
 module.exports = {
+  devtool: false,
+  optimization: {
+    concatenateModules: false,
+  },
   entry: {
     popup: "./src/popup.tsx",
     options: "./src/options.tsx",

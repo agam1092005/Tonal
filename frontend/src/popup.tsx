@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 import { getStoredConfig, login, logout, saveConfig } from "./lib/auth";
 import { GuardrailToggles, ServerMessage } from "./lib/websocket";
 
@@ -23,21 +24,28 @@ function Popup() {
   const [pendingHold, setPendingHold] = useState<ServerMessage | null>(null);
 
   useEffect(() => {
-    getStoredConfig().then((cfg) => {
-      setBackendUrl(cfg.backendUrl);
-      setIsAuthenticated(Boolean(cfg.authToken));
-      setSourceLang(cfg.sourceLang);
-      setTargetLang(cfg.targetLang);
-      setGuardrails(cfg.guardrails);
-    });
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      getStoredConfig()
+        .then((cfg) => {
+          setBackendUrl(cfg.backendUrl);
+          setIsAuthenticated(Boolean(cfg.authToken));
+          setSourceLang(cfg.sourceLang);
+          setTargetLang(cfg.targetLang);
+          setGuardrails(cfg.guardrails);
+        })
+        .catch(() => {});
+    }
 
-    chrome.runtime.sendMessage({ action: "getState" }, (resp) => {
-      if (resp) {
-        setCallId(resp.callId || null);
-        setStatus(resp.connectionStatus || "disconnected");
-        setPendingHold(resp.pendingHold || null);
-      }
-    });
+    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+      chrome.runtime.sendMessage({ action: "getState" }, (resp) => {
+        if (chrome.runtime.lastError) return;
+        if (resp) {
+          setCallId(resp.callId || null);
+          setStatus(resp.connectionStatus || "disconnected");
+          setPendingHold(resp.pendingHold || null);
+        }
+      });
+    }
 
     const listener = (msg: Record<string, unknown>) => {
       if (msg.action !== "stateUpdate") return;
@@ -46,8 +54,11 @@ function Popup() {
       if (msg.pendingHold !== undefined) setPendingHold((msg.pendingHold as ServerMessage) || null);
       if (msg.error) setError(String(msg.error));
     };
-    chrome.runtime.onMessage.addListener(listener);
-    return () => chrome.runtime.onMessage.removeListener(listener);
+    if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+      chrome.runtime.onMessage.addListener(listener);
+      return () => chrome.runtime.onMessage.removeListener(listener);
+    }
+    return undefined;
   }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -234,5 +245,14 @@ function Popup() {
 
 const root = document.getElementById("root");
 if (root) {
-  createRoot(root).render(<Popup />);
+  try {
+    flushSync(() => {
+      createRoot(root).render(<Popup />);
+    });
+  } catch (err) {
+    root.textContent = `Tonal AI failed to load: ${err instanceof Error ? err.message : String(err)}`;
+    root.style.padding = "16px";
+    root.style.fontSize = "12px";
+    root.style.color = "#be123c";
+  }
 }
