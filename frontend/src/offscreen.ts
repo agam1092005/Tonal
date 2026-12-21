@@ -37,9 +37,9 @@ async function startCapture(streamId: string): Promise<void> {
   captureCtx = new AudioContext();
   const source = captureCtx.createMediaStreamSource(stream);
 
-  // Keep original Meet audio softly audible without overpowering translated voice
+  // Mute original tab audio completely so the user hears ONLY the translated voice
   const originalGain = captureCtx.createGain();
-  originalGain.gain.value = 0.2;
+  originalGain.gain.value = 0;
   source.connect(originalGain);
   originalGain.connect(captureCtx.destination);
 
