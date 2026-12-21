@@ -176,6 +176,9 @@ SIMPLE_JWT = {
 
 # CORS
 CORS_ALLOWED_ORIGINS = [origin for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if origin]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^chrome-extension://[a-z]+$",
+]
 CORS_ALLOW_CREDENTIALS = True
 
 # Logging
