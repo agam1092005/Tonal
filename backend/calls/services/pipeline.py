@@ -65,6 +65,18 @@ class RealTimePipeline:
                 "holds_active": False,
             }
 
+        # Ignore tiny noise/punctuation-only ASR fragments (< 2 words or < 5 chars)
+        cleaned = original_text.strip(" .,!?;:-—")
+        if len(cleaned) < 5 or (len(cleaned.split()) < 2 and len(cleaned) < 8):
+            return {
+                "type": "transcription",
+                "text": original_text,
+                "confidence": confidence,
+                "is_final": False,
+                "timestamp": timestamp,
+                "holds_active": False,
+            }
+
         # Stage 1: Translation
         t_start = time.monotonic()
         trans_meta = self.translation_service.translate_with_metadata(original_text)

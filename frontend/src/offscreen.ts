@@ -1,9 +1,10 @@
-import { downsampleToPCM16, playBase64PCM16 } from "./lib/audio";
+import { decodeBase64PCM16, downsampleToPCM16 } from "./lib/audio";
 
 let captureStream: MediaStream | null = null;
 let captureCtx: AudioContext | null = null;
 let processor: ScriptProcessorNode | null = null;
 let playbackCtx: AudioContext | null = null;
+let nextPlayTime = 0;
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -32,13 +33,16 @@ async function startCapture(streamId: string): Promise<void> {
   captureCtx = new AudioContext();
   const source = captureCtx.createMediaStreamSource(stream);
 
-  // Keep original Meet audio audible to the user while capturing
-  source.connect(captureCtx.destination);
+  // Keep original Meet audio softly audible without overpowering translated voice
+  const originalGain = captureCtx.createGain();
+  originalGain.gain.value = 0.25;
+  source.connect(originalGain);
+  originalGain.connect(captureCtx.destination);
 
   processor = captureCtx.createScriptProcessor(4096, 1, 1);
   source.connect(processor);
 
-  // Connect through muted gain node so ScriptProcessor stays active without echo
+  // Keep ScriptProcessor active without feeding captured signal back to output
   const silentGain = captureCtx.createGain();
   silentGain.gain.value = 0;
   processor.connect(silentGain);
@@ -67,16 +71,30 @@ async function stopCapture(): Promise<void> {
     await captureCtx.close().catch(() => {});
     captureCtx = null;
   }
+  nextPlayTime = 0;
 }
 
+/**
+ * Queue synthesized TTS clips sequentially so translations never talk over each other.
+ */
 function playTTS(base64Audio: string): void {
   if (!playbackCtx || playbackCtx.state === "closed") {
     playbackCtx = new AudioContext();
+    nextPlayTime = 0;
   }
   if (playbackCtx.state === "suspended") {
     playbackCtx.resume().catch(() => {});
   }
-  playBase64PCM16(base64Audio, playbackCtx);
+
+  const audioBuffer = decodeBase64PCM16(base64Audio, playbackCtx);
+  const source = playbackCtx.createBufferSource();
+  source.buffer = audioBuffer;
+  source.connect(playbackCtx.destination);
+
+  const now = playbackCtx.currentTime;
+  const startAt = Math.max(now + 0.02, nextPlayTime);
+  source.start(startAt);
+  nextPlayTime = startAt + audioBuffer.duration;
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

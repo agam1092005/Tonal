@@ -1,16 +1,31 @@
 export const TARGET_SAMPLE_RATE = 16000;
 
 /**
- * Downsample Float32 PCM audio to 16kHz and encode as 16-bit signed integer PCM.
+ * Downsample Float32 PCM audio to 16kHz using proper box-filter averaging
+ * (avoids aliasing artifacts that severely hurt ASR accuracy) and encode as
+ * 16-bit signed integer little-endian PCM.
  */
 export function downsampleToPCM16(input: Float32Array, inputSampleRate: number): ArrayBuffer {
-  let samples = input;
-  if (inputSampleRate !== TARGET_SAMPLE_RATE && inputSampleRate > TARGET_SAMPLE_RATE) {
+  let samples: Float32Array;
+  if (inputSampleRate === TARGET_SAMPLE_RATE) {
+    samples = input;
+  } else {
     const ratio = inputSampleRate / TARGET_SAMPLE_RATE;
     const outputLength = Math.floor(input.length / ratio);
     samples = new Float32Array(outputLength);
-    for (let i = 0; i < outputLength; i++) {
-      samples[i] = input[Math.floor(i * ratio)];
+    let offsetResult = 0;
+    let offsetBuffer = 0;
+    while (offsetResult < outputLength) {
+      const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+      let accum = 0;
+      let count = 0;
+      for (let i = offsetBuffer; i < nextOffsetBuffer && i < input.length; i++) {
+        accum += input[i];
+        count++;
+      }
+      samples[offsetResult] = count > 0 ? accum / count : 0;
+      offsetResult++;
+      offsetBuffer = nextOffsetBuffer;
     }
   }
 
@@ -24,9 +39,9 @@ export function downsampleToPCM16(input: Float32Array, inputSampleRate: number):
 }
 
 /**
- * Decode a base64-encoded PCM16 (16kHz mono) chunk and play it through Web Audio API.
+ * Decode a base64-encoded PCM16 (16kHz mono) chunk into an AudioBuffer.
  */
-export function playBase64PCM16(base64Audio: string, audioContext: AudioContext): void {
+export function decodeBase64PCM16(base64Audio: string, audioContext: AudioContext): AudioBuffer {
   const binary = atob(base64Audio);
   const len = binary.length;
   const bytes = new Uint8Array(len);
@@ -42,9 +57,15 @@ export function playBase64PCM16(base64Audio: string, audioContext: AudioContext)
 
   const audioBuffer = audioContext.createBuffer(1, float32.length, TARGET_SAMPLE_RATE);
   audioBuffer.getChannelData(0).set(float32);
+  return audioBuffer;
+}
 
+/**
+ * Decode and play immediately (legacy helper).
+ */
+export function playBase64PCM16(base64Audio: string, audioContext: AudioContext): void {
   const source = audioContext.createBufferSource();
-  source.buffer = audioBuffer;
+  source.buffer = decodeBase64PCM16(base64Audio, audioContext);
   source.connect(audioContext.destination);
   source.start();
 }
