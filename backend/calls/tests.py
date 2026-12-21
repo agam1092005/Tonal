@@ -377,7 +377,7 @@ class Phase3PipelineAndASRTests(TestCase):
             call.status = "ended"
             return {"transcript_count": 0, "total_duration": 1}
 
-        async def sync_build_pipeline(u, c, src, tgt):
+        async def sync_build_pipeline(*args, **kwargs):
             return MagicMock()
 
         async def run():
@@ -583,9 +583,7 @@ class AdminRBACAndAPITests(TestCase):
         self.assertEqual(self.client.get("/api/admin/calls/").status_code, status.HTTP_200_OK)
         self.assertEqual(self.client.get("/api/admin/audit-logs/").status_code, status.HTTP_200_OK)
         self.assertEqual(
-            self.client.patch(
-                f"/api/admin/users/{self.operator.id}/role/", {"role": "admin"}, format="json"
-            ).status_code,
+            self.client.patch(f"/api/admin/users/{self.operator.id}/role/", {"role": "admin"}, format="json").status_code,
             status.HTTP_403_FORBIDDEN,
         )
 

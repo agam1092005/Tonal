@@ -119,16 +119,21 @@ class CallConsumer(AsyncWebsocketConsumer):
 
         source_lang = payload.get("sourceLang", "en")
         target_lang = payload.get("targetLang", "hi")
+        voice_gender = payload.get("voiceGender", "male")
+        direction = payload.get("direction", "incoming")
         guardrail_overrides = payload.get("guardrails") or {}
 
         self.user = user
+        self.direction = direction
         self.call = await self._get_or_create_call(user, self.call_id, source_lang, target_lang)
         self.hold_timeout_seconds = await self._apply_guardrail_overrides(user, guardrail_overrides)
         self.asr_service = ASRService(language_code=source_lang)
-        self.pipeline = await self._build_pipeline(user, self.call, source_lang, target_lang)
+        self.pipeline = await self._build_pipeline(user, self.call, source_lang, target_lang, voice_gender, direction)
         self.authenticated = True
 
-        await self._send_json({"type": "ready", "callId": str(self.call.id), "status": "connected"})
+        await self._send_json(
+            {"type": "ready", "callId": str(self.call.id), "direction": direction, "status": "connected"}
+        )
         self.pipeline_task = asyncio.create_task(self._run_pipeline_loop())
 
     async def _handle_guardrail_approval(self, payload: dict):
@@ -182,6 +187,7 @@ class CallConsumer(AsyncWebsocketConsumer):
                 await self._send_json(
                     {
                         "type": "transcription",
+                        "direction": self.direction,
                         "text": stage["text"],
                         "translatedText": stage.get("translatedText"),
                         "confidence": stage.get("confidence"),
@@ -287,12 +293,22 @@ class CallConsumer(AsyncWebsocketConsumer):
         return settings_obj.hold_timeout_seconds
 
     @database_sync_to_async
-    def _build_pipeline(self, user, call, source_lang: str, target_lang: str):
+    def _build_pipeline(
+        self,
+        user,
+        call,
+        source_lang: str,
+        target_lang: str,
+        voice_gender: str = "male",
+        direction: str = "incoming",
+    ):
         return RealTimePipeline(
             user=user,
             call=call,
             source_lang=source_lang,
             target_lang=target_lang,
+            voice_gender=voice_gender,
+            direction=direction,
         )
 
     @database_sync_to_async

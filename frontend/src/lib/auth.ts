@@ -3,6 +3,8 @@ export interface AuthTokens {
   refresh: string;
 }
 
+export type VoiceGender = "male" | "female";
+
 export interface StoredConfig {
   backendUrl: string;
   wsUrl: string;
@@ -10,6 +12,9 @@ export interface StoredConfig {
   refreshToken?: string;
   sourceLang: "en" | "hi";
   targetLang: "en" | "hi";
+  voiceGender: VoiceGender;
+  twoWayEnabled: boolean;
+  outputDeviceId: string;
   guardrails: {
     sensitiveData: boolean;
     register: boolean;
@@ -22,6 +27,9 @@ export const DEFAULT_CONFIG: StoredConfig = {
   wsUrl: "ws://localhost:8000",
   sourceLang: "en",
   targetLang: "hi",
+  voiceGender: "male",
+  twoWayEnabled: false,
+  outputDeviceId: "",
   guardrails: {
     sensitiveData: true,
     register: true,
@@ -30,7 +38,9 @@ export const DEFAULT_CONFIG: StoredConfig = {
 };
 
 export async function getStoredConfig(): Promise<StoredConfig> {
-  const result = await chrome.storage.local.get(Object.keys(DEFAULT_CONFIG).concat(["authToken", "refreshToken"]));
+  const result = await chrome.storage.local.get(
+    Object.keys(DEFAULT_CONFIG).concat(["authToken", "refreshToken"])
+  );
   return {
     backendUrl: (result.backendUrl as string) || DEFAULT_CONFIG.backendUrl,
     wsUrl: (result.wsUrl as string) || DEFAULT_CONFIG.wsUrl,
@@ -38,6 +48,9 @@ export async function getStoredConfig(): Promise<StoredConfig> {
     refreshToken: result.refreshToken as string | undefined,
     sourceLang: (result.sourceLang as "en" | "hi") || DEFAULT_CONFIG.sourceLang,
     targetLang: (result.targetLang as "en" | "hi") || DEFAULT_CONFIG.targetLang,
+    voiceGender: (result.voiceGender as VoiceGender) || DEFAULT_CONFIG.voiceGender,
+    twoWayEnabled: Boolean(result.twoWayEnabled),
+    outputDeviceId: (result.outputDeviceId as string) || "",
     guardrails: (result.guardrails as StoredConfig["guardrails"]) || DEFAULT_CONFIG.guardrails,
   };
 }

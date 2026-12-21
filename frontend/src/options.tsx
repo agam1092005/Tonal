@@ -22,11 +22,21 @@ function Options() {
   const [note, setNote] = useState<NoteDraft | null>(null);
   const [noteStatus, setNoteStatus] = useState<string | null>(null);
 
+  const [outputDevices, setOutputDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
+  const [outputDeviceId, setOutputDeviceId] = useState("");
+
   useEffect(() => {
     getStoredConfig().then((cfg) => {
       setBackendUrl(cfg.backendUrl);
       setWsUrl(cfg.wsUrl);
+      setOutputDeviceId(cfg.outputDeviceId || "");
     });
+    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+      chrome.runtime.sendMessage({ action: "listAudioOutputs" }, (resp) => {
+        if (chrome.runtime.lastError || !resp?.ok) return;
+        setOutputDevices(resp.devices || []);
+      });
+    }
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -157,6 +167,31 @@ function Options() {
           </div>
           {statusMessage && <div className="alert-info">{statusMessage}</div>}
         </form>
+      </section>
+
+      <section className="surface">
+        <h2 className="section-title">Two-way virtual microphone output</h2>
+        <p className="hint">
+          Select your virtual audio cable (for example, BlackHole 2ch) for outgoing translated speech.
+          In Google Meet, pick the same device as your Microphone.
+        </p>
+        <select
+          className="select"
+          value={outputDeviceId}
+          onChange={(e) => {
+            const val = e.target.value;
+            setOutputDeviceId(val);
+            saveConfig({ outputDeviceId: val });
+            setStatusMessage("Virtual mic output device saved.");
+          }}
+        >
+          <option value="">System default output</option>
+          {outputDevices.map((d) => (
+            <option key={d.deviceId} value={d.deviceId}>
+              {d.label}
+            </option>
+          ))}
+        </select>
       </section>
 
       <section className="surface">

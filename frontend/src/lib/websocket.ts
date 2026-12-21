@@ -4,8 +4,11 @@ export interface GuardrailToggles {
   profanity: boolean;
 }
 
+export type StreamDirection = "incoming" | "outgoing";
+
 export interface ServerMessage {
   type: "ready" | "transcription" | "guardrail_hold" | "tts" | "call_ended" | "error";
+  direction?: StreamDirection;
   callId?: string;
   text?: string;
   translatedText?: string;
@@ -32,6 +35,8 @@ export interface WebSocketClientOptions {
   authToken: string;
   sourceLang: string;
   targetLang: string;
+  voiceGender: "male" | "female";
+  direction: StreamDirection;
   guardrails: GuardrailToggles;
   onMessage: (msg: ServerMessage) => void;
   onStatusChange?: (status: "connecting" | "connected" | "disconnected" | "error") => void;
@@ -64,6 +69,8 @@ export class TonalWebSocketClient {
           token: this.options.authToken,
           sourceLang: this.options.sourceLang,
           targetLang: this.options.targetLang,
+          voiceGender: this.options.voiceGender,
+          direction: this.options.direction,
           guardrails: this.options.guardrails,
         })
       );

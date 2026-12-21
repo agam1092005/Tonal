@@ -30,6 +30,8 @@ class RealTimePipeline:
         call,
         source_lang: str = "en",
         target_lang: str = "hi",
+        voice_gender: str = "male",
+        direction: str = "incoming",
         translation_service: Optional[TranslationService] = None,
         guardrail_processor: Optional[GuardrailProcessor] = None,
         tts_service: Optional[TTSService] = None,
@@ -38,10 +40,12 @@ class RealTimePipeline:
         self.call = call
         self.source_lang = source_lang
         self.target_lang = target_lang
+        self.voice_gender = voice_gender
+        self.direction = direction
         self.translation_service = translation_service or TranslationService(source_lang, target_lang)
         self.guardrail_processor = guardrail_processor or GuardrailProcessor(user=user, call=call)
         tts_lang = TTS_LANGUAGE_MAP.get(target_lang, "en-US")
-        self.tts_service = tts_service or TTSService(language_code=tts_lang)
+        self.tts_service = tts_service or TTSService(language_code=tts_lang, voice_gender=voice_gender)
 
     def process_transcript(self, asr_result: dict, target_register: str = "formal") -> dict:
         """Process a single ASR result through translation and guardrails.
@@ -113,6 +117,7 @@ class RealTimePipeline:
 
         return {
             "type": "transcription",
+            "direction": self.direction,
             "transcription_id": transcription.id if transcription else None,
             "text": original_text,
             "translatedText": guardrail_result["processed"],
@@ -139,6 +144,7 @@ class RealTimePipeline:
             tts_ms = round((time.monotonic() - start) * 1000, 2)
             return {
                 "type": "tts",
+                "direction": self.direction,
                 "audio": base64.b64encode(audio_bytes).decode("ascii"),
                 "timestamp": timestamp or time.time(),
                 "isComplete": True,

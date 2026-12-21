@@ -1,11 +1,15 @@
-import { getStoredConfig, isJwtExpired, refreshAccessToken } from "./lib/auth";
-import { GuardrailToggles, ServerMessage, TonalWebSocketClient } from "./lib/websocket";
+import { getStoredConfig, isJwtExpired, refreshAccessToken, VoiceGender } from "./lib/auth";
+import { GuardrailToggles, ServerMessage, StreamDirection, TonalWebSocketClient } from "./lib/websocket";
 
-let wsClient: TonalWebSocketClient | null = null;
+let incomingWs: TonalWebSocketClient | null = null;
+let outgoingWs: TonalWebSocketClient | null = null;
 let currentCallId: string | null = null;
+let outgoingCallId: string | null = null;
+let outputDeviceId = "";
 let connectionStatus: "connecting" | "connected" | "disconnected" | "error" = "disconnected";
 let pendingHold: ServerMessage | null = null;
-let lastTranscript: ServerMessage | null = null;
+let lastIncoming: ServerMessage | null = null;
+let lastOutgoing: ServerMessage | null = null;
 
 function generateUUID(): string {
   return crypto.randomUUID();
@@ -26,7 +30,7 @@ async function ensureOffscreenDocument(): Promise<void> {
   await chrome.offscreen.createDocument({
     url: "offscreen.html",
     reasons: [chrome.offscreen.Reason.USER_MEDIA, chrome.offscreen.Reason.AUDIO_PLAYBACK],
-    justification: "Capture Google Meet tab audio for live translation and play synthesized TTS preview.",
+    justification: "Capture Meet tab and microphone audio for live two-way translation and TTS playback.",
   });
 }
 
@@ -37,7 +41,8 @@ function broadcastState(extra?: Record<string, unknown>): void {
       callId: currentCallId,
       connectionStatus,
       pendingHold,
-      lastTranscript,
+      lastTranscript: lastIncoming,
+      lastOutgoing,
       ...extra,
     })
     .catch(() => {
@@ -45,7 +50,7 @@ function broadcastState(extra?: Record<string, unknown>): void {
     });
 }
 
-async function startTabAudioCapture(): Promise<void> {
+async function startAudioCapture(twoWayEnabled: boolean): Promise<void> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) {
     broadcastState({ error: "No active Google Meet tab found." });
@@ -62,17 +67,19 @@ async function startTabAudioCapture(): Promise<void> {
       }
     });
   });
+
   const resp = await chrome.runtime.sendMessage({
     target: "offscreen",
     action: "startCapture",
     streamId,
+    twoWayEnabled,
   });
   if (resp && !resp.ok) {
     broadcastState({ error: `Audio capture failed: ${resp.error}` });
   }
 }
 
-async function stopTabAudioCapture(): Promise<void> {
+async function stopAudioCapture(): Promise<void> {
   try {
     await chrome.runtime.sendMessage({ target: "offscreen", action: "stopCapture" });
   } catch {
@@ -83,6 +90,8 @@ async function stopTabAudioCapture(): Promise<void> {
 async function startCall(
   sourceLang: "en" | "hi",
   targetLang: "en" | "hi",
+  voiceGender: VoiceGender,
+  twoWayEnabled: boolean,
   guardrails: GuardrailToggles
 ): Promise<void> {
   const config = await getStoredConfig();
@@ -104,62 +113,91 @@ async function startCall(
     }
   }
 
-  // Close any previous WebSocket before opening a new call
-  if (wsClient) {
-    wsClient.endCall();
-    wsClient = null;
-  }
-
+  stopCall();
+  outputDeviceId = config.outputDeviceId || "";
   currentCallId = generateUUID();
   pendingHold = null;
-  lastTranscript = null;
+  lastIncoming = null;
+  lastOutgoing = null;
 
-  wsClient = new TonalWebSocketClient({
+  const makeHandlers = (direction: StreamDirection) => (msg: ServerMessage) => {
+    if (msg.type === "guardrail_hold") {
+      pendingHold = msg;
+      broadcastState();
+    } else if (msg.type === "transcription") {
+      if (direction === "outgoing") {
+        lastOutgoing = msg;
+      } else {
+        lastIncoming = msg;
+      }
+      broadcastState();
+    } else if (msg.type === "tts" && msg.audio) {
+      chrome.runtime
+        .sendMessage({
+          target: "offscreen",
+          action: "playTTS",
+          direction,
+          audio: msg.audio,
+          outputDeviceId: direction === "outgoing" ? outputDeviceId : "",
+        })
+        .catch(() => {});
+    } else if (msg.type === "call_ended" && direction === "incoming") {
+      stopCall();
+      broadcastState({ callEnded: msg });
+    } else if (msg.type === "error") {
+      broadcastState({ error: msg.message || msg.code });
+    }
+  };
+
+  // Stream 1: Incoming (Meet tab audio -> sourceLang -> targetLang -> your headphones)
+  incomingWs = new TonalWebSocketClient({
     wsBaseUrl: config.wsUrl,
     callId: currentCallId,
     authToken: token,
     sourceLang,
     targetLang,
+    voiceGender,
+    direction: "incoming",
     guardrails,
     onStatusChange: (status) => {
       connectionStatus = status;
       broadcastState();
       if (status === "connected") {
-        startTabAudioCapture().catch((err) => {
-          broadcastState({ error: err instanceof Error ? err.message : "Could not capture tab audio" });
+        startAudioCapture(twoWayEnabled).catch((err) => {
+          broadcastState({ error: err instanceof Error ? err.message : "Could not capture audio" });
         });
       }
     },
-    onMessage: (msg) => {
-      if (msg.type === "guardrail_hold") {
-        pendingHold = msg;
-        broadcastState();
-      } else if (msg.type === "transcription") {
-        lastTranscript = msg;
-        broadcastState();
-      } else if (msg.type === "tts" && msg.audio) {
-        chrome.runtime
-          .sendMessage({ target: "offscreen", action: "playTTS", audio: msg.audio })
-          .catch(() => {});
-      } else if (msg.type === "call_ended") {
-        stopTabAudioCapture();
-        currentCallId = null;
-        pendingHold = null;
-        broadcastState({ callEnded: msg });
-      } else if (msg.type === "error") {
-        broadcastState({ error: msg.message || msg.code });
-      }
-    },
+    onMessage: makeHandlers("incoming"),
   });
+  incomingWs.connect();
 
-  wsClient.connect();
+  // Stream 2 (Optional): Outgoing (your mic -> targetLang -> sourceLang -> virtual mic e.g. BlackHole 2ch)
+  if (twoWayEnabled) {
+    outgoingCallId = generateUUID();
+    outgoingWs = new TonalWebSocketClient({
+      wsBaseUrl: config.wsUrl,
+      callId: outgoingCallId,
+      authToken: token,
+      sourceLang: targetLang,
+      targetLang: sourceLang,
+      voiceGender,
+      direction: "outgoing",
+      guardrails,
+      onMessage: makeHandlers("outgoing"),
+    });
+    outgoingWs.connect();
+  }
 }
 
 function stopCall(): void {
-  stopTabAudioCapture();
-  wsClient?.endCall();
-  wsClient = null;
+  stopAudioCapture();
+  incomingWs?.endCall();
+  outgoingWs?.endCall();
+  incomingWs = null;
+  outgoingWs = null;
   currentCallId = null;
+  outgoingCallId = null;
   pendingHold = null;
   connectionStatus = "disconnected";
   broadcastState();
@@ -168,10 +206,16 @@ function stopCall(): void {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   switch (message.action) {
     case "getState":
-      sendResponse({ callId: currentCallId, connectionStatus, pendingHold, lastTranscript });
+      sendResponse({ callId: currentCallId, connectionStatus, pendingHold, lastTranscript: lastIncoming, lastOutgoing });
       return true;
     case "startCall":
-      startCall(message.sourceLang, message.targetLang, message.guardrails);
+      startCall(
+        message.sourceLang,
+        message.targetLang,
+        message.voiceGender || "male",
+        Boolean(message.twoWayEnabled),
+        message.guardrails
+      );
       sendResponse({ ok: true });
       return true;
     case "stopCall":
@@ -179,16 +223,28 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       sendResponse({ ok: true });
       return true;
     case "approveHold":
-      wsClient?.sendGuardrailApproval(message.holdId, Boolean(message.approved));
+      incomingWs?.sendGuardrailApproval(message.holdId, Boolean(message.approved));
+      outgoingWs?.sendGuardrailApproval(message.holdId, Boolean(message.approved));
       pendingHold = null;
       broadcastState();
       sendResponse({ ok: true });
       return true;
     case "audioChunkB64":
-      if (message.audio && wsClient) {
-        wsClient.sendAudioChunk(base64ToArrayBuffer(message.audio as string));
+      if (message.audio) {
+        const buffer = base64ToArrayBuffer(message.audio as string);
+        if (message.direction === "outgoing") {
+          outgoingWs?.sendAudioChunk(buffer);
+        } else {
+          incomingWs?.sendAudioChunk(buffer);
+        }
       }
       return false;
+    case "listAudioOutputs":
+      ensureOffscreenDocument()
+        .then(() => chrome.runtime.sendMessage({ target: "offscreen", action: "listAudioOutputs" }))
+        .then((resp) => sendResponse(resp))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
     case "meetStatus":
       broadcastState({ onMeet: Boolean(message.inCall) });
       return false;

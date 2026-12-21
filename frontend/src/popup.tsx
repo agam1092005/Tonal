@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { getStoredConfig, login, logout, saveConfig } from "./lib/auth";
+import { getStoredConfig, login, logout, saveConfig, VoiceGender } from "./lib/auth";
 import { GuardrailToggles, ServerMessage } from "./lib/websocket";
 
 function Popup() {
@@ -13,6 +13,8 @@ function Popup() {
 
   const [sourceLang, setSourceLang] = useState<"en" | "hi">("en");
   const [targetLang, setTargetLang] = useState<"en" | "hi">("hi");
+  const [voiceGender, setVoiceGender] = useState<VoiceGender>("male");
+  const [twoWayEnabled, setTwoWayEnabled] = useState(false);
   const [guardrails, setGuardrails] = useState<GuardrailToggles>({
     sensitiveData: true,
     register: true,
@@ -23,6 +25,7 @@ function Popup() {
   const [callId, setCallId] = useState<string | null>(null);
   const [pendingHold, setPendingHold] = useState<ServerMessage | null>(null);
   const [lastTranscript, setLastTranscript] = useState<ServerMessage | null>(null);
+  const [lastOutgoing, setLastOutgoing] = useState<ServerMessage | null>(null);
 
   useEffect(() => {
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
@@ -32,6 +35,8 @@ function Popup() {
           setIsAuthenticated(Boolean(cfg.authToken));
           setSourceLang(cfg.sourceLang);
           setTargetLang(cfg.targetLang);
+          setVoiceGender(cfg.voiceGender);
+          setTwoWayEnabled(cfg.twoWayEnabled);
           setGuardrails(cfg.guardrails);
         })
         .catch(() => {});
@@ -45,6 +50,7 @@ function Popup() {
           setStatus(resp.connectionStatus || "disconnected");
           setPendingHold(resp.pendingHold || null);
           setLastTranscript(resp.lastTranscript || null);
+          setLastOutgoing(resp.lastOutgoing || null);
         }
       });
     }
@@ -55,6 +61,7 @@ function Popup() {
       if (msg.connectionStatus) setStatus(msg.connectionStatus as typeof status);
       if (msg.pendingHold !== undefined) setPendingHold((msg.pendingHold as ServerMessage) || null);
       if (msg.lastTranscript !== undefined) setLastTranscript((msg.lastTranscript as ServerMessage) || null);
+      if (msg.lastOutgoing !== undefined) setLastOutgoing((msg.lastOutgoing as ServerMessage) || null);
       if (msg.error) setError(String(msg.error));
     };
     if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
@@ -95,8 +102,15 @@ function Popup() {
 
   const handleStartCall = () => {
     setError(null);
-    saveConfig({ sourceLang, targetLang, guardrails });
-    chrome.runtime.sendMessage({ action: "startCall", sourceLang, targetLang, guardrails });
+    saveConfig({ sourceLang, targetLang, voiceGender, twoWayEnabled, guardrails });
+    chrome.runtime.sendMessage({
+      action: "startCall",
+      sourceLang,
+      targetLang,
+      voiceGender,
+      twoWayEnabled,
+      guardrails,
+    });
   };
 
   const handleStopCall = () => {
@@ -172,7 +186,7 @@ function Popup() {
         <div className="form-stack">
           <div className="lang-row">
             <label className="field">
-              From
+              They speak
               <select
                 className="select"
                 value={sourceLang}
@@ -183,7 +197,7 @@ function Popup() {
               </select>
             </label>
             <label className="field">
-              To
+              You hear
               <select
                 className="select"
                 value={targetLang}
@@ -194,6 +208,41 @@ function Popup() {
               </select>
             </label>
           </div>
+
+          <div className="lang-row">
+            <label className="field">
+              Voice
+              <select
+                className="select"
+                value={voiceGender}
+                onChange={(e) => {
+                  const v = e.target.value as VoiceGender;
+                  setVoiceGender(v);
+                  saveConfig({ voiceGender: v });
+                }}
+              >
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+              </select>
+            </label>
+            <label className="toggle-row" style={{ alignSelf: "end", paddingBottom: 6 }}>
+              <span>Two-way mic</span>
+              <input
+                type="checkbox"
+                checked={twoWayEnabled}
+                onChange={(e) => {
+                  setTwoWayEnabled(e.target.checked);
+                  saveConfig({ twoWayEnabled: e.target.checked });
+                }}
+              />
+            </label>
+          </div>
+
+          {twoWayEnabled && (
+            <div className="alert-info">
+              Two-way active: your mic ({targetLang} to {sourceLang}) routes to your selected virtual mic in Settings.
+            </div>
+          )}
 
           <div className="surface">
             <div className="group-label">Guardrails</div>
@@ -225,11 +274,17 @@ function Popup() {
 
           {lastTranscript && (
             <div className="surface">
-              <div className="group-label">Live transcript</div>
+              <div className="group-label">Incoming ({sourceLang} to {targetLang})</div>
               <div className="hint">{lastTranscript.text}</div>
-              {lastTranscript.translatedText && (
-                <div style={{ fontWeight: 500 }}>{lastTranscript.translatedText}</div>
-              )}
+              {lastTranscript.translatedText && <div>{lastTranscript.translatedText}</div>}
+            </div>
+          )}
+
+          {lastOutgoing && (
+            <div className="surface">
+              <div className="group-label">Outgoing ({targetLang} to {sourceLang})</div>
+              <div className="hint">{lastOutgoing.text}</div>
+              {lastOutgoing.translatedText && <div>{lastOutgoing.translatedText}</div>}
             </div>
           )}
 
