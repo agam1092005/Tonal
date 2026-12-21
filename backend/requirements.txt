@@ -16,6 +16,7 @@ pytest-django==4.7.0
 coverage==7.3.2
 setuptools>=69.0,<81.0
 boto3==1.28.85
+amazon-transcribe==0.6.2
 better-profanity==0.7.0
 google-cloud-texttospeech==2.14.1
 notion-client==2.2.1

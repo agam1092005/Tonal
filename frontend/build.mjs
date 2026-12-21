@@ -11,6 +11,7 @@ const copyStatic = () => {
   copyFileSync("src/extension.css", "dist/extension.css");
   copyFileSync("src/popup.html", "dist/popup.html");
   copyFileSync("src/options.html", "dist/options.html");
+  copyFileSync("src/offscreen.html", "dist/offscreen.html");
 };
 
 const options = {
@@ -19,6 +20,7 @@ const options = {
     "src/options.tsx",
     "src/background.ts",
     "src/content.ts",
+    "src/offscreen.ts",
   ],
   bundle: true,
   minify: true,

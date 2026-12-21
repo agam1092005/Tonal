@@ -1,12 +1,10 @@
-"""Streaming Automatic Speech Recognition (ASR) service via AWS Transcribe."""
+"""Streaming Automatic Speech Recognition (ASR) service via AWS Transcribe Streaming."""
 
 import asyncio
 import logging
 import os
 import time
 from typing import AsyncGenerator, Optional
-
-import boto3
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +18,11 @@ ASR_LANGUAGE_MAP = {
 }
 
 DEFAULT_SAMPLE_RATE = 16000
-DEFAULT_MAX_RETRIES = 3
+DEFAULT_MAX_RETRIES = 2
 
 
 class ASRService:
-    """Streams 16-bit PCM (16kHz) audio to AWS Transcribe and yields transcript events."""
+    """Streams 16-bit PCM (16kHz) audio to AWS Transcribe HTTP/2 Streaming and yields transcripts."""
 
     def __init__(
         self,
@@ -38,36 +36,12 @@ class ASRService:
         self.max_retries = max_retries
         self._transcribe_client = transcribe_client
 
-    @property
-    def transcribe_client(self):
-        if self._transcribe_client is None:
-            region = os.environ.get("AWS_REGION", "us-east-1")
-            self._transcribe_client = boto3.client("transcribe", region_name=region)
-        return self._transcribe_client
-
     async def transcribe_stream(
         self,
         audio_stream: AsyncGenerator[bytes, None],
         call_id: Optional[str] = None,
     ) -> AsyncGenerator[dict, None]:
-        """Stream audio chunks and yield normalized transcript dictionaries.
-
-        Output item shape:
-            {
-                "timestamp": float,
-                "text": str,
-                "confidence": Optional[float],
-                "is_final": bool,
-                "latency_ms": float,
-            }
-        On unrecoverable failure, yields:
-            {
-                "error": str,
-                "code": "asr_failed",
-                "retryable": True,
-                "is_final": True,
-            }
-        """
+        """Stream audio chunks and yield normalized transcript dictionaries."""
         last_error = None
         for attempt in range(self.max_retries):
             start = time.monotonic()
@@ -94,6 +68,8 @@ class ASRService:
                                 "latency_ms": latency_ms,
                             }
                 return
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
                 last_error = exc
                 logger.warning(
@@ -116,27 +92,70 @@ class ASRService:
         }
 
     async def _start_stream_transcription(self, audio_stream: AsyncGenerator[bytes, None]):
-        """Start an AWS Transcribe streaming session (mockable in tests)."""
-        loop = asyncio.get_running_loop()
-        chunks = []
-        async for chunk in audio_stream:
-            if chunk:
-                chunks.append(chunk)
-            if len(chunks) >= 1:
-                break
+        """Start a real HTTP/2 AWS Transcribe streaming session using amazon-transcribe."""
+        from amazon_transcribe.client import TranscribeStreamingClient
+        from amazon_transcribe.handlers import TranscriptResultStreamHandler
+        from amazon_transcribe.model import TranscriptEvent
 
-        def _call():
-            return self.transcribe_client.start_stream_transcription(
-                LanguageCode=self.language_code,
-                MediaSampleRateHertz=self.sample_rate,
-                MediaEncoding="pcm",
-                AudioStream=self._event_stream_generator(chunks),
-            )
+        region = os.environ.get("AWS_REGION", "us-east-1")
+        client = self._transcribe_client or TranscribeStreamingClient(region=region)
 
-        response = await loop.run_in_executor(None, _call)
-        return response["TranscriptResultStream"]
+        stream = await client.start_stream_transcription(
+            language_code=self.language_code,
+            media_sample_rate_hz=self.sample_rate,
+            media_encoding="pcm",
+        )
 
-    @staticmethod
-    def _event_stream_generator(chunks):
-        for chunk in chunks:
-            yield {"AudioEvent": {"AudioChunk": chunk}}
+        event_queue: asyncio.Queue = asyncio.Queue()
+
+        class _QueueHandler(TranscriptResultStreamHandler):
+            async def handle_transcript_event(self, transcript_event: TranscriptEvent):
+                results = []
+                for r in transcript_event.transcript.results:
+                    alts = [
+                        {
+                            "Transcript": alt.transcript,
+                            "Confidence": None,
+                        }
+                        for alt in r.alternatives
+                    ]
+                    results.append(
+                        {
+                            "StartTime": r.start_time or 0.0,
+                            "IsPartial": r.is_partial,
+                            "Alternatives": alts,
+                        }
+                    )
+                await event_queue.put({"TranscriptEvent": {"Transcript": {"Results": results}}})
+
+        async def write_chunks():
+            try:
+                async for chunk in audio_stream:
+                    if chunk:
+                        await stream.input_stream.send_audio_event(audio_chunk=chunk)
+            finally:
+                await stream.input_stream.end_stream()
+
+        handler = _QueueHandler(stream.output_stream)
+
+        async def pump_events():
+            try:
+                await handler.handle_events()
+            finally:
+                await event_queue.put(None)
+
+        writer = asyncio.create_task(write_chunks())
+        reader = asyncio.create_task(pump_events())
+
+        async def _iter_events():
+            try:
+                while True:
+                    item = await event_queue.get()
+                    if item is None:
+                        break
+                    yield item
+            finally:
+                writer.cancel()
+                reader.cancel()
+
+        return _iter_events()

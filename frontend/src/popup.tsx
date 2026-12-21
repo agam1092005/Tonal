@@ -22,6 +22,7 @@ function Popup() {
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("disconnected");
   const [callId, setCallId] = useState<string | null>(null);
   const [pendingHold, setPendingHold] = useState<ServerMessage | null>(null);
+  const [lastTranscript, setLastTranscript] = useState<ServerMessage | null>(null);
 
   useEffect(() => {
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
@@ -43,6 +44,7 @@ function Popup() {
           setCallId(resp.callId || null);
           setStatus(resp.connectionStatus || "disconnected");
           setPendingHold(resp.pendingHold || null);
+          setLastTranscript(resp.lastTranscript || null);
         }
       });
     }
@@ -52,6 +54,7 @@ function Popup() {
       if (msg.callId !== undefined) setCallId((msg.callId as string) || null);
       if (msg.connectionStatus) setStatus(msg.connectionStatus as typeof status);
       if (msg.pendingHold !== undefined) setPendingHold((msg.pendingHold as ServerMessage) || null);
+      if (msg.lastTranscript !== undefined) setLastTranscript((msg.lastTranscript as ServerMessage) || null);
       if (msg.error) setError(String(msg.error));
     };
     if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
@@ -219,6 +222,16 @@ function Popup() {
               />
             </label>
           </div>
+
+          {lastTranscript && (
+            <div className="surface">
+              <div className="group-label">Live transcript</div>
+              <div className="hint">{lastTranscript.text}</div>
+              {lastTranscript.translatedText && (
+                <div style={{ fontWeight: 500 }}>{lastTranscript.translatedText}</div>
+              )}
+            </div>
+          )}
 
           {pendingHold && (
             <div className="hold-panel">
