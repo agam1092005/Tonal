@@ -165,6 +165,11 @@ async function ensurePlaybackContext(
 
 async function playTTS(base64Audio: string, direction: "incoming" | "outgoing", outputDeviceId?: string) {
   if (direction === "outgoing") {
+    // NEVER leak outgoing translated audio onto laptop speakers.
+    // Only play when routed to a dedicated virtual microphone (e.g. BlackHole 2ch).
+    if (!outputDeviceId) {
+      return;
+    }
     outgoingPlaybackCtx = await ensurePlaybackContext(outgoingPlaybackCtx, outputDeviceId);
     const buffer = decodeBase64PCM16(base64Audio, outgoingPlaybackCtx);
     const source = outgoingPlaybackCtx.createBufferSource();
