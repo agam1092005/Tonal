@@ -32,7 +32,7 @@ function Options() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     await saveConfig({ backendUrl: backendUrl.replace(/\/$/, ""), wsUrl: wsUrl.replace(/\/$/, "") });
-    setStatusMessage("Saved connection settings.");
+    setStatusMessage("Connection settings saved.");
   };
 
   const handleVoiceUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -56,7 +56,7 @@ function Options() {
         body: formData,
       });
       if (!res.ok) throw new Error("Upload failed");
-      setUploadStatus("Voice sample uploaded; embedding queued.");
+      setUploadStatus("Voice sample uploaded; embedding extraction queued.");
     } catch {
       setUploadStatus("Upload failed. Check backend connectivity.");
     }
@@ -67,7 +67,7 @@ function Options() {
     setNoteStatus("Loading draft...");
     const cfg = await getStoredConfig();
     if (!cfg.authToken) {
-      setNoteStatus("Sign in via the popup first.");
+      setNoteStatus("Sign in via the extension popup first.");
       return;
     }
     try {
@@ -78,7 +78,7 @@ function Options() {
       setNote((await res.json()) as NoteDraft);
       setNoteStatus(null);
     } catch {
-      setNoteStatus("Could not load meeting note for that Call ID.");
+      setNoteStatus("Could not load meeting note for that call ID.");
     }
   };
 
@@ -96,7 +96,7 @@ function Options() {
     if (res.ok) {
       const updated = await res.json();
       setNote({ ...note, approval_status: updated.approval_status });
-      setNoteStatus("Note approved. Ready for Notion sync.");
+      setNoteStatus("Note approved and ready for Notion sync.");
     }
   };
 
@@ -118,121 +118,130 @@ function Options() {
   };
 
   return (
-    <div style={{ maxWidth: 640, margin: "40px auto", padding: 24, background: "#1e293b", borderRadius: 12 }}>
-      <h1 style={{ marginTop: 0 }}>Tonal AI Settings & Post-Call Review</h1>
-
-      <form onSubmit={handleSave} style={{ display: "grid", gap: 12, marginBottom: 24 }}>
-        <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-          Backend API URL
-          <input
-            type="url"
-            value={backendUrl}
-            onChange={(e) => setBackendUrl(e.target.value)}
-            style={{ padding: 8, borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#fff" }}
-          />
-        </label>
-        <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-          WebSocket URL
-          <input
-            type="text"
-            value={wsUrl}
-            onChange={(e) => setWsUrl(e.target.value)}
-            style={{ padding: 8, borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#fff" }}
-          />
-        </label>
-        <button
-          type="submit"
-          style={{ padding: 10, borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", fontWeight: 600, cursor: "pointer" }}
-        >
-          Save Settings
-        </button>
-        {statusMessage && <div style={{ color: "#4ade80", fontSize: 13 }}>{statusMessage}</div>}
-      </form>
-
-      <div style={{ borderTop: "1px solid #334155", paddingTop: 16, marginBottom: 24 }}>
-        <h2 style={{ fontSize: 16, marginTop: 0 }}>Voice Profile Sample</h2>
-        <p style={{ fontSize: 13, color: "#94a3b8" }}>
-          Upload a 30–60 second WAV sample to extract your speaker embedding.
-        </p>
-        <input type="file" accept="audio/*" onChange={handleVoiceUpload} />
-        {uploadStatus && <div style={{ marginTop: 8, fontSize: 13 }}>{uploadStatus}</div>}
+    <main className="options-page">
+      <div className="options-header">
+        <div>
+          <div className="brand">
+            <div className="brand-mark">T</div>
+            <h1 className="options-title">Tonal AI Settings</h1>
+          </div>
+          <p className="hint">Configure backend endpoints, voice samples, and post-call note approvals.</p>
+        </div>
       </div>
 
-      <div style={{ borderTop: "1px solid #334155", paddingTop: 16 }}>
-        <h2 style={{ fontSize: 16, marginTop: 0 }}>Post-Call Notes Approval & Notion Sync</h2>
-        <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+      <section className="surface">
+        <h2 className="section-title">Backend connection</h2>
+        <form onSubmit={handleSave} className="form-stack">
+          <label className="field">
+            API base URL
+            <input
+              className="input mono"
+              type="url"
+              value={backendUrl}
+              onChange={(e) => setBackendUrl(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            WebSocket URL
+            <input
+              className="input mono"
+              type="text"
+              value={wsUrl}
+              onChange={(e) => setWsUrl(e.target.value)}
+            />
+          </label>
+          <div>
+            <button type="submit" className="btn btn-primary btn-inline">
+              Save settings
+            </button>
+          </div>
+          {statusMessage && <div className="alert-info">{statusMessage}</div>}
+        </form>
+      </section>
+
+      <section className="surface">
+        <h2 className="section-title">Voice profile sample</h2>
+        <p className="hint">Upload a 30–60 second WAV recording to extract your speaker embedding.</p>
+        <input type="file" accept="audio/*" onChange={handleVoiceUpload} />
+        {uploadStatus && <div className="alert-info">{uploadStatus}</div>}
+      </section>
+
+      <section className="surface">
+        <h2 className="section-title">Post-call notes and Notion sync</h2>
+        <div className="inline-row">
           <input
+            className="input mono"
             type="text"
             placeholder="Call UUID"
             value={callIdInput}
             onChange={(e) => setCallIdInput(e.target.value)}
-            style={{ flex: 1, padding: 8, borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#fff" }}
           />
-          <button
-            type="button"
-            onClick={handleLoadNote}
-            style={{ padding: "8px 14px", borderRadius: 6, border: "none", background: "#334155", color: "#fff", cursor: "pointer" }}
-          >
-            Load Draft
+          <button type="button" className="btn btn-inline" onClick={handleLoadNote}>
+            Load draft
           </button>
         </div>
 
-        {noteStatus && <div style={{ marginBottom: 10, fontSize: 13, color: "#93c5fd" }}>{noteStatus}</div>}
+        {noteStatus && <div className="alert-info">{noteStatus}</div>}
 
         {note && (
-          <div style={{ background: "#0f172a", padding: 14, borderRadius: 8, display: "grid", gap: 10, fontSize: 13 }}>
-            <div>
-              Status: <strong>{note.approval_status}</strong>
-              {note.notion_page_id && <span style={{ color: "#4ade80" }}> — Synced ({note.notion_page_id})</span>}
+          <div className="form-stack note-block">
+            <div className="inline-row">
+              <span className="hint">Status:</span>
+              <span className={`badge ${note.approval_status === "approved" ? "badge-ok" : "badge-warn"}`}>
+                {note.approval_status}
+              </span>
+              {note.notion_page_id && (
+                <span className="badge badge-neutral mono">{note.notion_page_id}</span>
+              )}
             </div>
             <div>
-              <strong>Decisions ({note.decisions?.length || 0})</strong>
-              <ul style={{ margin: "4px 0" }}>
+              <div className="group-label">Decisions ({note.decisions?.length || 0})</div>
+              <ul className="note-list">
                 {(note.decisions || []).map((d, i) => (
                   <li key={i}>{d.text}</li>
                 ))}
               </ul>
             </div>
             <div>
-              <strong>Follow-ups ({note.follow_ups?.length || 0})</strong>
-              <ul style={{ margin: "4px 0" }}>
+              <div className="group-label">Follow-ups ({note.follow_ups?.length || 0})</div>
+              <ul className="note-list">
                 {(note.follow_ups || []).map((f, i) => (
                   <li key={i}>{f.text}</li>
                 ))}
               </ul>
             </div>
             <div>
-              <strong>Guardrail Audit Trail (PII Masked)</strong>
-              <ul style={{ margin: "4px 0" }}>
+              <div className="group-label">Guardrail audit trail (PII masked)</div>
+              <ul className="note-list">
                 {(note.audit_trail || []).map((a) => (
                   <li key={a.id}>
-                    [{a.action_type}] {a.reason}: {a.result_masked}
+                    {a.action_type} ({a.reason}): {a.result_masked}
                   </li>
                 ))}
               </ul>
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
+            <div className="hold-actions">
               <button
                 type="button"
+                className="btn btn-ok"
                 onClick={handleApproveNote}
                 disabled={note.approval_status === "approved"}
-                style={{ flex: 1, padding: 8, borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}
               >
-                Approve Note
+                Approve note
               </button>
               <button
                 type="button"
+                className="btn btn-primary"
                 onClick={handleSyncNotion}
                 disabled={note.approval_status !== "approved"}
-                style={{ flex: 1, padding: 8, borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer" }}
               >
                 Sync to Notion
               </button>
             </div>
           </div>
         )}
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
 

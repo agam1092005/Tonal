@@ -8,6 +8,7 @@ mkdirSync("dist", { recursive: true });
 
 const copyStatic = () => {
   copyFileSync("manifest.json", "dist/manifest.json");
+  copyFileSync("src/extension.css", "dist/extension.css");
   copyFileSync("src/popup.html", "dist/popup.html");
   copyFileSync("src/options.html", "dist/options.html");
 };
