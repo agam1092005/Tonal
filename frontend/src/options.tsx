@@ -24,6 +24,18 @@ function Options() {
 
   const [outputDevices, setOutputDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
   const [outputDeviceId, setOutputDeviceId] = useState("");
+  const [micStatus, setMicStatus] = useState<string | null>(null);
+
+  const handleEnableMic = async () => {
+    setMicStatus("Requesting microphone access...");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      setMicStatus("Microphone permission granted. You can now use Two-way mic in the popup.");
+    } catch (err) {
+      setMicStatus(`Microphone denied: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   useEffect(() => {
     getStoredConfig().then((cfg) => {
@@ -175,6 +187,12 @@ function Options() {
           Select your virtual audio cable (for example, BlackHole 2ch) for outgoing translated speech.
           In Google Meet, pick the same device as your Microphone.
         </p>
+        <div className="inline-row">
+          <button type="button" className="btn btn-inline" onClick={handleEnableMic}>
+            Enable microphone
+          </button>
+        </div>
+        {micStatus && <div className="alert-info">{micStatus}</div>}
         <select
           className="select"
           value={outputDeviceId}

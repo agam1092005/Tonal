@@ -203,8 +203,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.action === "startCapture") {
     startIncomingCapture(message.streamId)
-      .then(() => (message.twoWayEnabled ? startOutgoingCapture() : stopOutgoingCapture()))
-      .then(() => sendResponse({ ok: true }))
+      .then(async () => {
+        if (!message.twoWayEnabled) {
+          await stopOutgoingCapture();
+          return { ok: true };
+        }
+        try {
+          await startOutgoingCapture();
+          return { ok: true };
+        } catch (micErr) {
+          const msg = micErr instanceof Error ? micErr.message : String(micErr);
+          return {
+            ok: false,
+            error: `Incoming translation active, but mic permission is needed (${msg}). Click "Enable microphone" in Settings and notes.`,
+          };
+        }
+      })
+      .then((result) => sendResponse(result))
       .catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
     return true;
   }
