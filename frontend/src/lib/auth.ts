@@ -69,3 +69,29 @@ export async function login(backendUrl: string, email: string, password: string)
 export async function logout(): Promise<void> {
   await chrome.storage.local.remove(["authToken", "refreshToken"]);
 }
+
+export async function refreshAccessToken(backendUrl: string, refreshToken: string): Promise<string | null> {
+  try {
+    const response = await fetch(`${backendUrl}/api/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh: refreshToken }),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as { access?: string };
+    if (!data.access) return null;
+    await chrome.storage.local.set({ authToken: data.access });
+    return data.access;
+  } catch {
+    return null;
+  }
+}
+
+export function isJwtExpired(token: string): boolean {
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1]));
+    return typeof payload.exp === "number" && Date.now() >= (payload.exp - 30) * 1000;
+  } catch {
+    return true;
+  }
+}

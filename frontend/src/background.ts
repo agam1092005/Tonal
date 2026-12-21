@@ -1,4 +1,4 @@
-import { getStoredConfig } from "./lib/auth";
+import { getStoredConfig, isJwtExpired, refreshAccessToken } from "./lib/auth";
 import { GuardrailToggles, ServerMessage, TonalWebSocketClient } from "./lib/websocket";
 
 let wsClient: TonalWebSocketClient | null = null;
@@ -86,10 +86,22 @@ async function startCall(
   guardrails: GuardrailToggles
 ): Promise<void> {
   const config = await getStoredConfig();
-  if (!config.authToken) {
+  let token = config.authToken;
+  if (!token) {
     connectionStatus = "error";
     broadcastState({ error: "Please sign in first." });
     return;
+  }
+
+  if (isJwtExpired(token) && config.refreshToken) {
+    const refreshed = await refreshAccessToken(config.backendUrl, config.refreshToken);
+    if (refreshed) {
+      token = refreshed;
+    } else {
+      connectionStatus = "error";
+      broadcastState({ error: "Session expired. Please sign out and sign in again." });
+      return;
+    }
   }
 
   currentCallId = generateUUID();
@@ -99,7 +111,7 @@ async function startCall(
   wsClient = new TonalWebSocketClient({
     wsBaseUrl: config.wsUrl,
     callId: currentCallId,
-    authToken: config.authToken,
+    authToken: token,
     sourceLang,
     targetLang,
     guardrails,
