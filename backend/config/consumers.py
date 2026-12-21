@@ -252,7 +252,8 @@ class CallConsumer(AsyncWebsocketConsumer):
             validated = AccessToken(token_str)
             user_id = validated["user_id"]
             return User.objects.get(id=user_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning("WebSocket JWT auth failed: %s", exc)
             return None
 
     @database_sync_to_async

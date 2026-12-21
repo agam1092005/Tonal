@@ -104,6 +104,12 @@ async function startCall(
     }
   }
 
+  // Close any previous WebSocket before opening a new call
+  if (wsClient) {
+    wsClient.endCall();
+    wsClient = null;
+  }
+
   currentCallId = generateUUID();
   pendingHold = null;
   lastTranscript = null;

@@ -78,6 +78,10 @@ export class TonalWebSocketClient {
         if (msg.type === "ready") {
           this.options.onStatusChange?.("connected");
         }
+        if (msg.type === "error" && msg.code === "auth_failed") {
+          this.intentionallyClosed = true;
+          this.options.onStatusChange?.("error");
+        }
         this.options.onMessage(msg);
       } catch {
         // Ignore malformed server payload
@@ -88,8 +92,8 @@ export class TonalWebSocketClient {
       this.options.onStatusChange?.("error");
     };
 
-    ws.onclose = () => {
-      if (this.intentionallyClosed) {
+    ws.onclose = (event) => {
+      if (this.intentionallyClosed || event.code === 4001) {
         this.options.onStatusChange?.("disconnected");
         return;
       }
