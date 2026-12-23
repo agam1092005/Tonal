@@ -20,7 +20,6 @@ struct MenuBarView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var showSettings = false
-    @State private var isStarting = false
     @State private var newSourceTerm = ""
     @State private var newTargetTerm = ""
     @State private var newHint = ""
@@ -66,31 +65,31 @@ struct MenuBarView: View {
 
             Spacer()
 
-            statusPill(controller.overallStatus)
+            statusPill
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .background(Hallmark.surface)
     }
 
-    private func statusPill(_ status: ConnectionStatus) -> some View {
+    private var statusPill: some View {
         let colors: (Color, Color, Color) = {
-            switch status {
-            case .connected: return (Hallmark.okText, Hallmark.okBg, Hallmark.okText.opacity(0.35))
+            if controller.isCallActive && controller.incomingStatus == .connected {
+                return (Hallmark.okText, Hallmark.okBg, Hallmark.okText.opacity(0.35))
+            }
+            switch controller.overallStatus {
             case .connecting: return (Hallmark.accent, Hallmark.infoBg, Hallmark.accent.opacity(0.35))
             case .error: return (Hallmark.danger, Hallmark.dangerBg, Hallmark.danger.opacity(0.35))
-            case .disconnected: return (Hallmark.muted, Hallmark.canvas, Hallmark.border)
+            default: return (Hallmark.muted, Hallmark.canvas, Hallmark.border)
             }
         }()
-        return Text(status.label)
+        return Text(controller.statusPillText)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(colors.0)
             .padding(.horizontal, 9)
             .padding(.vertical, 3)
             .background(colors.1)
-            .overlay(
-                Capsule().stroke(colors.2, lineWidth: 1)
-            )
+            .overlay(Capsule().stroke(colors.2, lineWidth: 1))
             .clipShape(Capsule())
     }
 
@@ -100,7 +99,7 @@ struct MenuBarView: View {
                 errorBanner(error)
             }
 
-            Text("Sign in to translate any meeting or app audio directly from your Mac menu bar.")
+            Text("Sign in once. Tonal AI stays quietly in your menu bar and activates only during calls.")
                 .font(.system(size: 12))
                 .foregroundStyle(Hallmark.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -156,8 +155,7 @@ struct MenuBarView: View {
                         }
                     }
                     .labelsHidden()
-                    .disabled(controller.isCallActive)
-                    .onChange(of: controller.sourceLang) { _ in controller.persistPreferences() }
+                    .onChange(of: controller.sourceLang) { _ in controller.preferencesDidChange() }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -171,8 +169,7 @@ struct MenuBarView: View {
                         }
                     }
                     .labelsHidden()
-                    .disabled(controller.isCallActive)
-                    .onChange(of: controller.targetLang) { _ in controller.persistPreferences() }
+                    .onChange(of: controller.targetLang) { _ in controller.preferencesDidChange() }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -190,8 +187,7 @@ struct MenuBarView: View {
                     }
                     .labelsHidden()
                     .frame(width: 110)
-                    .disabled(controller.isCallActive)
-                    .onChange(of: controller.voiceGender) { _ in controller.persistPreferences() }
+                    .onChange(of: controller.voiceGender) { _ in controller.preferencesDidChange() }
                 }
 
                 Spacer()
@@ -199,16 +195,14 @@ struct MenuBarView: View {
                 Toggle("Two-way mic", isOn: $controller.twoWayEnabled)
                     .font(.system(size: 12, weight: .medium))
                     .toggleStyle(.checkbox)
-                    .disabled(controller.isCallActive)
                     .padding(.top, 16)
-                    .onChange(of: controller.twoWayEnabled) { _ in controller.persistPreferences() }
+                    .onChange(of: controller.twoWayEnabled) { _ in controller.preferencesDidChange() }
             }
 
-            Toggle("Mute original audio (hear only translation)", isOn: $controller.muteOriginalAudio)
+            Toggle("Mute original call audio", isOn: $controller.muteOriginalAudio)
                 .font(.system(size: 12, weight: .medium))
                 .toggleStyle(.checkbox)
-                .disabled(controller.isCallActive)
-                .onChange(of: controller.muteOriginalAudio) { _ in controller.persistPreferences() }
+                .onChange(of: controller.muteOriginalAudio) { _ in controller.preferencesDidChange() }
 
             // Virtual cable picker when two-way is enabled
             if controller.twoWayEnabled {
@@ -234,28 +228,23 @@ struct MenuBarView: View {
                         }
                     }
                     .labelsHidden()
-                    .disabled(controller.isCallActive)
-                    .onChange(of: controller.virtualOutputUID) { _ in controller.persistPreferences() }
+                    .onChange(of: controller.virtualOutputUID) { _ in controller.preferencesDidChange() }
 
                     if !controller.hasVirtualCableSelected {
-                        Text("Install BlackHole 2ch (`brew install --cask blackhole-2ch`) to route your translated voice across FaceTime, WhatsApp, Meet, Zoom, and Teams.")
+                        Text("Install BlackHole 2ch (`brew install --cask blackhole-2ch`) to translate your outgoing voice automatically.")
                             .font(.system(size: 11))
                             .foregroundStyle(Hallmark.accent)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Toggle("Auto-switch Mac mic (works everywhere)", isOn: $controller.autoSwitchSystemMic)
+                        Toggle("Auto-switch Mac mic during calls", isOn: $controller.autoSwitchSystemMic)
                             .font(.system(size: 11, weight: .medium))
                             .toggleStyle(.checkbox)
-                            .disabled(controller.isCallActive)
-                            .onChange(of: controller.autoSwitchSystemMic) { _ in controller.persistPreferences() }
+                            .onChange(of: controller.autoSwitchSystemMic) { _ in controller.preferencesDidChange() }
                     }
                 }
                 .padding(10)
                 .background(Hallmark.infoBg)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Hallmark.accent.opacity(0.2), lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Hallmark.accent.opacity(0.2), lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
@@ -271,8 +260,7 @@ struct MenuBarView: View {
             }
             .font(.system(size: 12))
             .toggleStyle(.checkbox)
-            .disabled(controller.isCallActive)
-            .onChange(of: controller.guardrails) { _ in controller.persistPreferences() }
+            .onChange(of: controller.guardrails) { _ in controller.preferencesDidChange() }
             .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Hallmark.surface)
@@ -310,6 +298,68 @@ struct MenuBarView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
+            // Active call telemetry (appears automatically only during a real call)
+            if controller.isCallActive {
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(controller.sawNonSilentIncomingAudio ? "Call → \(controller.activeOutputSpeakerName)" : "Listening to call…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(controller.sawNonSilentIncomingAudio ? Hallmark.okText : Hallmark.muted)
+                            .lineLimit(1)
+                        Spacer()
+                        ProgressView(value: Double(min(1.0, controller.incomingAudioLevel * 12)))
+                            .frame(width: 64)
+                            .tint(Hallmark.accent)
+                    }
+                    if controller.twoWayEnabled {
+                        HStack(spacing: 8) {
+                            Text(controller.sawNonSilentOutgoingAudio ? "Mic → \(controller.selectedVirtualDeviceName)" : "Listening to mic…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(controller.sawNonSilentOutgoingAudio ? Hallmark.okText : Hallmark.muted)
+                                .lineLimit(1)
+                            Spacer()
+                            ProgressView(value: Double(min(1.0, controller.outgoingAudioLevel * 12)))
+                                .frame(width: 64)
+                                .tint(Hallmark.accent)
+                        }
+                    }
+                    HStack {
+                        Text(controller.usingHeadphones ? "Full-duplex (headphones)" : "Double-talk AEC (speakers)")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Hallmark.muted)
+                        Spacer()
+                        if controller.twoWayEnabled {
+                            Button(controller.isMicMuted ? "Unmute mic" : "Mute mic") {
+                                controller.isMicMuted.toggle()
+                            }
+                            .font(.system(size: 10, weight: .medium))
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Hallmark.surface)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Hallmark.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                if controller.twoWayEnabled && controller.activeCallAppName == "Chrome" {
+                    Text("Tip: if Meet was already open before joining, select \(controller.selectedVirtualDeviceName) once in Meet's mic arrow.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Hallmark.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(controller.isArmed
+                     ? "Standing by — YouTube, music, and other apps stay untouched until a call begins."
+                     : "Paused — Tonal AI will ignore calls until resumed.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Hallmark.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
+            }
+
             // Live transcripts
             if !controller.transcripts.isEmpty {
                 ScrollView {
@@ -328,82 +378,11 @@ struct MenuBarView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 92)
+                .frame(maxHeight: 90)
                 .padding(9)
                 .background(Hallmark.surface)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Hallmark.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-
-            // Live audio signal indicator during active call
-            if controller.isCallActive {
-                VStack(spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text(controller.sawNonSilentIncomingAudio ? "Call audio" : "Waiting for call audio…")
-                            .font(.system(size: 11))
-                            .foregroundStyle(controller.sawNonSilentIncomingAudio ? Hallmark.okText : Hallmark.muted)
-                        Spacer()
-                        ProgressView(value: Double(min(1.0, controller.incomingAudioLevel * 12)))
-                            .frame(width: 72)
-                            .tint(Hallmark.accent)
-                    }
-                    if controller.twoWayEnabled {
-                        HStack(spacing: 8) {
-                            Text(controller.sawNonSilentOutgoingAudio ? "Your mic" : "Waiting for your mic…")
-                                .font(.system(size: 11))
-                                .foregroundStyle(controller.sawNonSilentOutgoingAudio ? Hallmark.okText : Hallmark.muted)
-                            Spacer()
-                            ProgressView(value: Double(min(1.0, controller.outgoingAudioLevel * 12)))
-                                .frame(width: 72)
-                                .tint(Hallmark.accent)
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Hallmark.surface)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Hallmark.border, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                Text(controller.usingHeadphones ? "Full-duplex (headphones)" : "Full-duplex double-talk AEC (speakers)")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Hallmark.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            // Primary Start / Mute / End controls
-            HStack(spacing: 8) {
-                if controller.isCallActive && controller.twoWayEnabled {
-                    Button {
-                        controller.isMicMuted.toggle()
-                    } label: {
-                        Text(controller.isMicMuted ? "Unmute mic" : "Mute mic")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                    }
-                    .buttonStyle(.bordered)
-                }
-
-                Button {
-                    if controller.isCallActive {
-                        controller.endCallGracefully()
-                    } else {
-                        isStarting = true
-                        Task {
-                            await controller.startCall()
-                            isStarting = false
-                        }
-                    }
-                } label: {
-                    Text(controller.isCallActive ? "End call" : (isStarting ? "Starting…" : "Start Tonal"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(controller.isCallActive ? Hallmark.danger : Hallmark.accent)
-                .disabled(isStarting)
             }
         }
         .padding(14)
@@ -507,6 +486,16 @@ struct MenuBarView: View {
             .buttonStyle(.plain)
             .foregroundStyle(Hallmark.accent)
 
+            if controller.isSignedIn {
+                Button(controller.isArmed ? "Pause" : "Resume") {
+                    controller.toggleArmed()
+                }
+                .font(.system(size: 11, weight: .medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(controller.isArmed ? Hallmark.muted : Hallmark.okText)
+                .padding(.leading, 8)
+            }
+
             Spacer()
 
             if controller.isSignedIn {
@@ -519,8 +508,7 @@ struct MenuBarView: View {
             }
 
             Button("Quit") {
-                controller.stopCall()
-                controller.restoreSystemMicIfNeeded()
+                controller.shutdown()
                 NSApplication.shared.terminate(nil)
             }
             .font(.system(size: 11))

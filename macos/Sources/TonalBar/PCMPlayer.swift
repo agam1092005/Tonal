@@ -4,8 +4,8 @@ import CoreAudio
 import Foundation
 
 /// Sequential PCM16 (16kHz mono) playback queue backed by AVAudioEngine + AVAudioPlayerNode.
-/// Supports explicit CoreAudio output device routing (e.g. BlackHole 2ch) and refuses to
-/// silently fall back to speakers if a required virtual device UID is missing.
+/// Supports explicit CoreAudio output device routing (e.g. BlackHole 2ch) and defends against
+/// macOS CoreAudio resetting `CurrentDevice` back to speakers when default input/output changes.
 final class PCMPlayer {
     enum PlayerError: LocalizedError {
         case deviceNotFound(String)
@@ -39,6 +39,32 @@ final class PCMPlayer {
     private var isConfigured = false
     private var isRunning = false
     private var configuredDeviceUID: String?
+    private var targetDeviceID: AudioDeviceID?
+    private var configChangeObserver: NSObjectProtocol?
+
+    init() {
+        // Re-assert our pinned virtual cable whenever macOS changes system audio routing
+        // (e.g. switching Default Input to BlackHole 2ch snaps unbound engines back to speakers!).
+        configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async {
+                guard self.isRunning, let expectedID = self.targetDeviceID else { return }
+                if self.currentOutputDeviceIDLocked() != expectedID {
+                    self.rebindAndRestartLocked(expectedID)
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let observer = configChangeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
 
     /// Returns true while TTS audio is actively playing or within the room-reverb tail window.
     var isSpeaking: Bool {
@@ -57,13 +83,6 @@ final class PCMPlayer {
 
     func configure(outputDeviceUID: String?) throws {
         try queue.sync {
-            if isConfigured && configuredDeviceUID == outputDeviceUID {
-                if !isRunning {
-                    try startEngineLocked()
-                }
-                return
-            }
-
             if isRunning {
                 playerNode.stop()
                 engine.stop()
@@ -80,11 +99,26 @@ final class PCMPlayer {
                 guard let deviceID = AudioDeviceManager.deviceID(forUID: uid) else {
                     throw PlayerError.deviceNotFound(uid)
                 }
+                targetDeviceID = deviceID
                 try setOutputDeviceLocked(deviceID)
+            } else {
+                targetDeviceID = nil
             }
 
             configuredDeviceUID = outputDeviceUID
             try startEngineLocked()
+
+            // Verify macOS actually honored the requested output device after engine.start().
+            if let expectedID = targetDeviceID, currentOutputDeviceIDLocked() != expectedID {
+                try setOutputDeviceLocked(expectedID)
+                engine.stop()
+                try startEngineLocked()
+                guard currentOutputDeviceIDLocked() == expectedID else {
+                    engine.stop()
+                    isRunning = false
+                    throw PlayerError.failedToSetDevice(-2)
+                }
+            }
         }
     }
 
@@ -92,6 +126,18 @@ final class PCMPlayer {
         queue.async { [weak self] in
             guard let self else { return }
             guard !data.isEmpty else { return }
+
+            // Hard safety check: NEVER leak virtual-mic audio onto laptop speakers if CoreAudio drifted!
+            if let expectedID = self.targetDeviceID {
+                let actual = self.currentOutputDeviceIDLocked()
+                if actual != expectedID {
+                    self.rebindAndRestartLocked(expectedID)
+                    guard self.currentOutputDeviceIDLocked() == expectedID else {
+                        return
+                    }
+                }
+            }
+
             if !self.isRunning {
                 do {
                     try self.startEngineLocked()
@@ -143,6 +189,14 @@ final class PCMPlayer {
         stateLock.unlock()
     }
 
+    private func rebindAndRestartLocked(_ expectedID: AudioDeviceID) {
+        playerNode.stop()
+        engine.stop()
+        isRunning = false
+        try? setOutputDeviceLocked(expectedID)
+        try? startEngineLocked()
+    }
+
     private func startEngineLocked() throws {
         do {
             engine.prepare()
@@ -152,6 +206,21 @@ final class PCMPlayer {
         } catch {
             throw PlayerError.engineStartFailed(error.localizedDescription)
         }
+    }
+
+    private func currentOutputDeviceIDLocked() -> AudioDeviceID? {
+        guard let audioUnit = engine.outputNode.audioUnit else { return nil }
+        var current: AudioDeviceID = kAudioObjectUnknown
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioUnitGetProperty(
+            audioUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &current,
+            &size
+        )
+        return (status == noErr && current != kAudioObjectUnknown) ? current : nil
     }
 
     private func setOutputDeviceLocked(_ deviceID: AudioDeviceID) throws {

@@ -53,6 +53,7 @@ final class AuthService {
         static let targetLang = "tonal.targetLang"
         static let voiceGender = "tonal.voiceGender"
         static let twoWayEnabled = "tonal.twoWayEnabled"
+        static let isArmed = "tonal.isArmed"
         static let autoSwitchSystemMic = "tonal.autoSwitchSystemMic"
         static let muteOriginalAudio = "tonal.muteOriginalAudio"
         static let virtualOutputUID = "tonal.virtualOutputUID"
@@ -104,6 +105,16 @@ final class AuthService {
     var twoWayEnabled: Bool {
         get { defaults.bool(forKey: Keys.twoWayEnabled) }
         set { defaults.set(newValue, forKey: Keys.twoWayEnabled) }
+    }
+
+    var isArmed: Bool {
+        get {
+            if defaults.object(forKey: Keys.isArmed) == nil {
+                return true
+            }
+            return defaults.bool(forKey: Keys.isArmed)
+        }
+        set { defaults.set(newValue, forKey: Keys.isArmed) }
     }
 
     var autoSwitchSystemMic: Bool {

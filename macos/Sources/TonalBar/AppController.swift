@@ -6,7 +6,9 @@ import SwiftUI
 final class AppController: ObservableObject {
     @Published var isSignedIn: Bool = false
     @Published var userEmail: String = ""
+    @Published var isArmed: Bool = true
     @Published var isCallActive: Bool = false
+    @Published var activeCallAppName: String?
     @Published var isMicMuted: Bool = false
     @Published var incomingStatus: ConnectionStatus = .disconnected
     @Published var outgoingStatus: ConnectionStatus = .disconnected
@@ -35,20 +37,25 @@ final class AppController: ObservableObject {
     @Published var sawNonSilentOutgoingAudio: Bool = false
 
     private let auth = AuthService()
+    private let callWatcher = CallWatcher()
     private let systemCapture = SystemAudioCapture()
     private var processTapBox: AnyObject?
     private let micCapture = MicAudioCapture()
     private var previousDefaultInputID: AudioDeviceID?
+    private var activeCallProcess: ActiveCallProcess?
     private let incomingPlayer = PCMPlayer()
     private let outgoingPlayer = PCMPlayer()
     private let incomingSocket = TonalWebSocket()
     private let outgoingSocket = TonalWebSocket()
+    private var pendingDrainTask: Task<Void, Never>?
+    private var settingsRestartTask: Task<Void, Never>?
 
     init() {
         sourceLang = auth.sourceLang
         targetLang = auth.targetLang
         voiceGender = auth.voiceGender
         twoWayEnabled = auth.twoWayEnabled
+        isArmed = auth.isArmed
         autoSwitchSystemMic = auth.autoSwitchSystemMic
         muteOriginalAudio = auth.muteOriginalAudio
         guardrails = auth.guardrails
@@ -58,19 +65,42 @@ final class AppController: ObservableObject {
         userEmail = auth.userEmail ?? ""
         isSignedIn = auth.isSignedIn
         refreshAudioDevices()
+
+        callWatcher.onCallStateChange = { [weak self] detected in
+            Task { @MainActor in
+                self?.handleDetectedCallChange(detected)
+            }
+        }
+
         if isSignedIn {
             Task { await loadGlossary() }
+            if isArmed {
+                callWatcher.start()
+            }
         }
     }
 
+    var statusPillText: String {
+        if !isSignedIn { return "Signed out" }
+        if !isArmed { return "Paused" }
+        if let app = activeCallAppName, isCallActive {
+            return "Live · \(app)"
+        }
+        if incomingStatus == .error || (twoWayEnabled && outgoingStatus == .error) {
+            return "Error"
+        }
+        return "Standby"
+    }
+
     var overallStatus: ConnectionStatus {
+        if !isSignedIn || !isArmed { return .disconnected }
         if incomingStatus == .error || (twoWayEnabled && outgoingStatus == .error) {
             return .error
         }
-        if incomingStatus == .connected {
+        if isCallActive && incomingStatus == .connected {
             return .connected
         }
-        if incomingStatus == .connecting || outgoingStatus == .connecting {
+        if isCallActive && (incomingStatus == .connecting || outgoingStatus == .connecting) {
             return .connecting
         }
         return .disconnected
@@ -80,8 +110,16 @@ final class AppController: ObservableObject {
         outputDevices.first(where: { $0.uid == virtualOutputUID })?.isVirtualCable == true
     }
 
+    var activeOutputSpeakerName: String {
+        if let outID = AudioDeviceManager.defaultOutputDeviceID(),
+           let match = outputDevices.first(where: { $0.deviceID == outID }) {
+            return match.name
+        }
+        return "Speakers"
+    }
+
     var selectedVirtualDeviceName: String {
-        outputDevices.first(where: { $0.uid == virtualOutputUID })?.name ?? "None selected"
+        outputDevices.first(where: { $0.uid == virtualOutputUID })?.name ?? "virtual mic"
     }
 
     func refreshAudioDevices() {
@@ -102,12 +140,38 @@ final class AppController: ObservableObject {
         auth.targetLang = targetLang
         auth.voiceGender = voiceGender
         auth.twoWayEnabled = twoWayEnabled
+        auth.isArmed = isArmed
         auth.autoSwitchSystemMic = autoSwitchSystemMic
         auth.muteOriginalAudio = muteOriginalAudio
         auth.guardrails = guardrails
         auth.virtualOutputUID = virtualOutputUID
         auth.apiBaseURL = apiBaseURL
         auth.wsBaseURL = wsBaseURL
+    }
+
+    func toggleArmed() {
+        isArmed.toggle()
+        persistPreferences()
+        if isArmed && isSignedIn {
+            errorMessage = nil
+            callWatcher.start()
+        } else {
+            callWatcher.stop()
+            stopCall()
+        }
+    }
+
+    /// Seamlessly restarts the active call pipeline when the user toggles languages, voice, or routing.
+    func preferencesDidChange() {
+        persistPreferences()
+        guard isCallActive, let active = activeCallProcess else { return }
+        settingsRestartTask?.cancel()
+        settingsRestartTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self, self.isArmed else { return }
+            self.stopCall()
+            await self.startCall(for: active)
+        }
     }
 
     func signIn(email: String, password: String) async {
@@ -118,12 +182,16 @@ final class AppController: ObservableObject {
             userEmail = auth.userEmail ?? email
             isSignedIn = true
             await loadGlossary()
+            if isArmed {
+                callWatcher.start()
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     func signOut() {
+        callWatcher.stop()
         stopCall()
         auth.signOut()
         isSignedIn = false
@@ -131,8 +199,29 @@ final class AppController: ObservableObject {
         errorMessage = nil
     }
 
-    func startCall() async {
-        guard !isCallActive else { return }
+    private func handleDetectedCallChange(_ detected: ActiveCallProcess?) {
+        guard isSignedIn && isArmed else { return }
+        if let active = detected {
+            // Cancel any pending hang-up drain if the user rejoined/toggled mic quickly.
+            pendingDrainTask?.cancel()
+            pendingDrainTask = nil
+            if isCallActive {
+                if activeCallProcess?.processObjectIDs == active.processObjectIDs {
+                    return
+                }
+                // Update tap target set cleanly if a second call process joined.
+                stopCall()
+            }
+            activeCallProcess = active
+            activeCallAppName = active.appName
+            Task { await startCall(for: active) }
+        } else if isCallActive {
+            endCallGracefully()
+        }
+    }
+
+    func startCall(for callProcess: ActiveCallProcess) async {
+        guard !isCallActive, isSignedIn, isArmed else { return }
         errorMessage = nil
         transcripts.removeAll()
         activeHold = nil
@@ -149,32 +238,52 @@ final class AppController: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
             isSignedIn = false
+            callWatcher.stop()
             return
         }
 
-        // Configure incoming playback on the macOS default output device.
+        // Resolve the real physical mic BEFORE any OS default-input switching.
+        let currentDefault = AudioDeviceManager.defaultInputDeviceID()
+        let physicalMic = AudioDeviceManager.physicalInputDevice(preferredID: currentDefault)
+        let virtualInputID = AudioDeviceManager.inputDevices().first(where: { $0.uid == virtualOutputUID })?.deviceID
+
+        // CRITICAL: Switch OS default input BEFORE configuring AVAudioEngine players,
+        // otherwise macOS fires a route reset that snaps outgoingPlayer back to speakers!
+        if twoWayEnabled && autoSwitchSystemMic, let virtualInputID, let physicalMic {
+            if previousDefaultInputID == nil {
+                previousDefaultInputID = physicalMic.deviceID
+            }
+            AudioDeviceManager.setDefaultInputDevice(virtualInputID)
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+
+        // Configure incoming playback on default speakers/headphones.
         do {
             try incomingPlayer.configure(outputDeviceUID: nil)
         } catch {
+            restoreSystemMicIfNeeded()
             errorMessage = error.localizedDescription
             return
         }
 
-        // For two-way mic injection, require an explicit output device (never silently fall back to speakers).
+        // Configure outgoing playback strictly on the selected virtual mic cable.
         if twoWayEnabled {
             if virtualOutputUID.isEmpty {
-                errorMessage = "Two-way mic needs a virtual cable output (e.g. BlackHole 2ch). Install BlackHole or turn off Two-way mic."
+                restoreSystemMicIfNeeded()
+                errorMessage = "Two-way mic needs a virtual cable output (e.g. BlackHole 2ch)."
                 return
             }
             do {
                 try outgoingPlayer.configure(outputDeviceUID: virtualOutputUID)
             } catch {
+                restoreSystemMicIfNeeded()
                 errorMessage = error.localizedDescription
                 return
             }
         }
 
         isCallActive = true
+        activeCallAppName = callProcess.appName
         wireSocketCallbacks(socket: incomingSocket, direction: .incoming, player: incomingPlayer)
 
         incomingSocket.connect(config: .init(
@@ -193,6 +302,7 @@ final class AppController: ObservableObject {
             do {
                 let tap = CoreAudioProcessTap()
                 try tap.start(
+                    targetProcessObjectIDs: callProcess.processObjectIDs,
                     onPCMChunk: { [weak self] data in
                         guard let self else { return }
                         let rms = EchoFilter.rms(ofPCM16: data)
@@ -224,8 +334,7 @@ final class AppController: ObservableObject {
                 processTapBox = tap
                 usingMuteTap = true
             } catch {
-                // Fall back to ScreenCaptureKit if CoreAudio tap isn't permitted yet.
-                errorMessage = "Original-audio mute unavailable (\(error.localizedDescription)). Falling back to ScreenCaptureKit."
+                errorMessage = "Original-audio mute unavailable (\(error.localizedDescription)). Using fallback capture."
             }
         }
 
@@ -251,18 +360,6 @@ final class AppController: ObservableObject {
         }
 
         if twoWayEnabled {
-            // Capture the real physical mic BEFORE switching macOS default input to BlackHole.
-            let currentDefault = AudioDeviceManager.defaultInputDeviceID()
-            let physicalMic = AudioDeviceManager.physicalInputDevice(preferredID: currentDefault)
-            let virtualInputID = AudioDeviceManager.inputDevices().first(where: { $0.uid == virtualOutputUID })?.deviceID
-
-            if autoSwitchSystemMic, let virtualInputID, let physicalMic {
-                if previousDefaultInputID == nil {
-                    previousDefaultInputID = physicalMic.deviceID
-                }
-                AudioDeviceManager.setDefaultInputDevice(virtualInputID)
-            }
-
             wireSocketCallbacks(socket: outgoingSocket, direction: .outgoing, player: outgoingPlayer)
             // Outgoing mic translates YOUR language (targetLang) into THEIR language (sourceLang).
             outgoingSocket.connect(config: .init(
@@ -327,19 +424,31 @@ final class AppController: ObservableObject {
         previousDefaultInputID = nil
     }
 
+    func shutdown() {
+        callWatcher.stop()
+        pendingDrainTask?.cancel()
+        settingsRestartTask?.cancel()
+        stopCall()
+        restoreSystemMicIfNeeded()
+    }
+
     func stopCall() {
+        pendingDrainTask?.cancel()
+        pendingDrainTask = nil
         isCallActive = false
+        activeCallAppName = nil
+        activeCallProcess = nil
         isMicMuted = false
         incomingSocket.disconnect()
         outgoingSocket.disconnect()
         micCapture.stop()
-        restoreSystemMicIfNeeded()
         if #available(macOS 14.2, *), let tap = processTapBox as? CoreAudioProcessTap {
             tap.stop()
         }
         processTapBox = nil
         incomingPlayer.stop()
         outgoingPlayer.stop()
+        restoreSystemMicIfNeeded()
         incomingStatus = .disconnected
         outgoingStatus = .disconnected
         activeHold = nil
@@ -352,11 +461,13 @@ final class AppController: ObservableObject {
         }
     }
 
-    /// Stops capturing new audio immediately but lets in-flight translations finish playing
-    /// before tearing down sockets and audio output.
-    func endCallGracefully() {
+    /// Stops capturing new audio immediately when a call ends, giving in-flight translations
+    /// 2.5s to finish delivering before tearing down sockets and restoring the physical mic.
+    private func endCallGracefully() {
         guard isCallActive else { return }
         isCallActive = false
+        activeCallAppName = nil
+        activeCallProcess = nil
         isMicMuted = false
         micCapture.stop()
         if #available(macOS 14.2, *), let tap = processTapBox as? CoreAudioProcessTap {
@@ -365,9 +476,11 @@ final class AppController: ObservableObject {
         processTapBox = nil
         incomingAudioLevel = 0
         outgoingAudioLevel = 0
-        Task {
+        pendingDrainTask?.cancel()
+        pendingDrainTask = Task {
             await systemCapture.stop()
             try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
             await MainActor.run {
                 if !self.isCallActive {
                     self.incomingSocket.disconnect()
@@ -406,6 +519,7 @@ final class AppController: ObservableObject {
 
         socket.onAuthFailure = { [weak self] message in
             Task { @MainActor in
+                self?.callWatcher.stop()
                 self?.stopCall()
                 self?.auth.signOut()
                 self?.isSignedIn = false

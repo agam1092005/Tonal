@@ -9,8 +9,7 @@ struct TonalBarApp: App {
         MenuBarExtra {
             MenuBarView(controller: controller)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    controller.stopCall()
-                    controller.restoreSystemMicIfNeeded()
+                    controller.shutdown()
                 }
         } label: {
             Image(systemName: controller.isCallActive ? "waveform.circle.fill" : "waveform")

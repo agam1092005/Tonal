@@ -49,20 +49,31 @@ final class CoreAudioProcessTap {
     private var onLevel: ((Float) -> Void)?
     private var lastLevelReport: CFAbsoluteTime = 0
 
-    func start(onPCMChunk: @escaping (Data) -> Void, onLevel: ((Float) -> Void)? = nil) throws {
+    func start(
+        targetProcessObjectIDs: [AudioObjectID] = [],
+        onPCMChunk: @escaping (Data) -> Void,
+        onLevel: ((Float) -> Void)? = nil
+    ) throws {
         stop()
         self.onPCMChunk = onPCMChunk
         self.onLevel = onLevel
 
-        // 1. Resolve Tonal AI's own CoreAudio Process AudioObjectID so we exclude our TTS playback.
+        // 1. Resolve Tonal AI's own CoreAudio Process AudioObjectID so we never capture our own TTS.
         let myProcessObject = try currentProcessAudioObjectID()
+        let filteredTargets = targetProcessObjectIDs.filter { $0 != myProcessObject }
 
-        // 2. Create a global stereo tap that excludes Tonal AI and mutes all tapped apps.
-        let tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [myProcessObject])
+        // 2. Prefer a surgical per-app tap so YouTube/Spotify/other apps play completely untouched.
+        let tapDescription: CATapDescription
+        if !filteredTargets.isEmpty {
+            tapDescription = CATapDescription(stereoMixdownOfProcesses: filteredTargets)
+            tapDescription.name = "Tonal AI Call Tap"
+        } else {
+            tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [myProcessObject])
+            tapDescription.name = "Tonal AI Mute Tap"
+        }
         tapDescription.uuid = UUID()
         tapDescription.muteBehavior = .mutedWhenTapped
         tapDescription.isPrivate = true
-        tapDescription.name = "Tonal AI Mute Tap"
 
         var createdTapID: AudioObjectID = kAudioObjectUnknown
         let tapStatus = AudioHardwareCreateProcessTap(tapDescription, &createdTapID)
