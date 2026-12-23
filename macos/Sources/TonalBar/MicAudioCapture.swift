@@ -1,8 +1,9 @@
 import AVFoundation
 import Foundation
 
-/// Captures microphone audio via AVAudioEngine with Apple hardware voice-processing AEC enabled
-/// to prevent acoustic feedback during two-way calls. Outputs 16kHz mono Int16 PCM Data chunks.
+/// Captures microphone audio via AVAudioEngine and converts to 16kHz mono Int16 PCM Data chunks.
+/// Note: avoids `setVoiceProcessingEnabled(true)` because macOS VPIO creates an internal aggregate
+/// device that conflicts with CoreAudio Process Taps; echo is handled by our playback gate instead.
 final class MicAudioCapture {
     enum MicError: LocalizedError {
         case permissionDenied
@@ -30,8 +31,12 @@ final class MicAudioCapture {
     )!
     private var converter: AVAudioConverter?
     private var isRunning = false
+    private var lastLevelReport: CFAbsoluteTime = 0
 
-    func start(onPCMChunk: @escaping (Data) -> Void) async throws {
+    func start(
+        onPCMChunk: @escaping (Data) -> Void,
+        onLevel: ((Float) -> Void)? = nil
+    ) async throws {
         let granted = await Self.requestPermission()
         guard granted else {
             throw MicError.permissionDenied
@@ -40,9 +45,6 @@ final class MicAudioCapture {
         stop()
 
         let inputNode = engine.inputNode
-        // Enable Apple hardware acoustic echo cancellation where supported.
-        try? inputNode.setVoiceProcessingEnabled(true)
-
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw MicError.invalidInputFormat
@@ -77,9 +79,23 @@ final class MicAudioCapture {
                 return
             }
 
-            let data = Data(bytes: channelData[0], count: Int(converted.frameLength) * 2)
+            let sampleCount = Int(converted.frameLength)
+            let data = Data(bytes: channelData[0], count: sampleCount * 2)
             if !data.isEmpty {
                 onPCMChunk(data)
+                if let onLevel {
+                    let now = CFAbsoluteTimeGetCurrent()
+                    if now - self.lastLevelReport >= 0.15 {
+                        self.lastLevelReport = now
+                        var sumSq: Float = 0
+                        let ptr = channelData[0]
+                        for i in 0..<sampleCount {
+                            let s = Float(ptr[i]) / 32768.0
+                            sumSq += s * s
+                        }
+                        onLevel(sqrtf(sumSq / Float(max(1, sampleCount))))
+                    }
+                }
             }
         }
 

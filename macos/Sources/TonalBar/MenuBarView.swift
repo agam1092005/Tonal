@@ -328,14 +328,27 @@ struct MenuBarView: View {
 
             // Live audio signal indicator during active call
             if controller.isCallActive {
-                HStack(spacing: 8) {
-                    Text(controller.sawNonSilentIncomingAudio ? "Receiving call audio" : "Waiting for call audio…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(controller.sawNonSilentIncomingAudio ? Hallmark.okText : Hallmark.muted)
-                    Spacer()
-                    ProgressView(value: Double(min(1.0, controller.incomingAudioLevel * 12)))
-                        .frame(width: 72)
-                        .tint(Hallmark.accent)
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(controller.sawNonSilentIncomingAudio ? "Call audio" : "Waiting for call audio…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(controller.sawNonSilentIncomingAudio ? Hallmark.okText : Hallmark.muted)
+                        Spacer()
+                        ProgressView(value: Double(min(1.0, controller.incomingAudioLevel * 12)))
+                            .frame(width: 72)
+                            .tint(Hallmark.accent)
+                    }
+                    if controller.twoWayEnabled {
+                        HStack(spacing: 8) {
+                            Text(controller.sawNonSilentOutgoingAudio ? "Your mic" : "Waiting for your mic…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(controller.sawNonSilentOutgoingAudio ? Hallmark.okText : Hallmark.muted)
+                            Spacer()
+                            ProgressView(value: Double(min(1.0, controller.outgoingAudioLevel * 12)))
+                                .frame(width: 72)
+                                .tint(Hallmark.accent)
+                        }
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)

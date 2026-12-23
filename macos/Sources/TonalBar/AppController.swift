@@ -26,6 +26,8 @@ final class AppController: ObservableObject {
     @Published var activeHold: HoldPrompt?
     @Published var incomingAudioLevel: Float = 0
     @Published var sawNonSilentIncomingAudio: Bool = false
+    @Published var outgoingAudioLevel: Float = 0
+    @Published var sawNonSilentOutgoingAudio: Bool = false
 
     private let auth = AuthService()
     private let systemCapture = SystemAudioCapture()
@@ -123,6 +125,8 @@ final class AppController: ObservableObject {
         activeHold = nil
         incomingAudioLevel = 0
         sawNonSilentIncomingAudio = false
+        outgoingAudioLevel = 0
+        sawNonSilentOutgoingAudio = false
         persistPreferences()
         refreshAudioDevices()
 
@@ -236,12 +240,23 @@ final class AppController: ObservableObject {
             ))
 
             do {
-                try await micCapture.start { [weak self] data in
-                    guard let self else { return }
-                    // Gate outgoing mic while incoming TTS plays to prevent room echo on speakers.
-                    if self.incomingPlayer.isSpeaking { return }
-                    self.outgoingSocket.sendPCM(data)
-                }
+                try await micCapture.start(
+                    onPCMChunk: { [weak self] data in
+                        guard let self else { return }
+                        // Gate outgoing mic while incoming TTS plays to prevent room echo on speakers.
+                        if self.incomingPlayer.isSpeaking { return }
+                        self.outgoingSocket.sendPCM(data)
+                    },
+                    onLevel: { [weak self] rms in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            self.outgoingAudioLevel = self.incomingPlayer.isSpeaking ? 0 : rms
+                            if !self.incomingPlayer.isSpeaking && rms > 0.002 {
+                                self.sawNonSilentOutgoingAudio = true
+                            }
+                        }
+                    }
+                )
             } catch {
                 outgoingSocket.disconnect()
                 outgoingStatus = .error
@@ -266,6 +281,8 @@ final class AppController: ObservableObject {
         activeHold = nil
         incomingAudioLevel = 0
         sawNonSilentIncomingAudio = false
+        outgoingAudioLevel = 0
+        sawNonSilentOutgoingAudio = false
         Task {
             await systemCapture.stop()
         }
