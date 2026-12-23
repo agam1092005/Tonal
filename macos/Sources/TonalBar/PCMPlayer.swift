@@ -114,14 +114,14 @@ final class PCMPlayer {
                 memcpy(channelData[0], src, Int(frameCount) * 2)
             }
 
-            // Track scheduled playback end time (+550ms room-reverb tail) and smooth reference RMS.
+            // Track scheduled playback end time (+900ms room/device-echo tail) and smooth reference RMS.
             let chunkRMS = EchoFilter.rms(ofPCM16: pcmBytes)
             let durationSeconds = Double(frameCount) / 16_000.0
             let now = CFAbsoluteTimeGetCurrent()
             self.stateLock.lock()
             let startAt = max(now, self.playbackBusyUntil)
-            self.playbackBusyUntil = startAt + durationSeconds + 0.55
-            self.lastReferenceRMS = max(chunkRMS, self.lastReferenceRMS * 0.72)
+            self.playbackBusyUntil = startAt + durationSeconds + 0.90
+            self.lastReferenceRMS = max(chunkRMS, self.lastReferenceRMS * 0.78)
             self.stateLock.unlock()
 
             self.playerNode.scheduleBuffer(buffer, completionHandler: nil)

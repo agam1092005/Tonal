@@ -26,8 +26,8 @@ enum EchoFilter {
         referenceTTSRMS: Float,
         isSpeakingWindow: Bool,
         usingHeadphones: Bool,
-        bleedMultiplier: Float = 1.45,
-        bargeInFloor: Float = 0.035
+        bleedMultiplier: Float = 2.2,
+        bargeInFloor: Float = 0.065
     ) -> Bool {
         // Headphones eliminate speaker-to-mic acoustic bleed — keep true unrestricted full-duplex.
         if usingHeadphones {

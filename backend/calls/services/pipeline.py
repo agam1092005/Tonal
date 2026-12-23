@@ -71,7 +71,8 @@ class RealTimePipeline:
         )
         self.glossary_terms = glossary_terms if glossary_terms is not None else self._load_glossary(user)
         self._recent_finals: dict[str, float] = {}
-        self._echo_dedup_window_s = 5.0
+        self._recent_tts: dict[str, float] = {}
+        self._echo_dedup_window_s = 8.0
         self._emitted_by_result: dict[str, str] = {}
 
     def _load_glossary(self, user) -> List:
@@ -150,6 +151,8 @@ class RealTimePipeline:
                     )
                     guardrail_changed = guardrail_result["processed"] != guardrail_result["original"]
                     tts_out = guardrail_result["processed"] if guardrail_changed else trans_meta["tts_text"]
+                    if tts_out and not guardrail_result["holds_active"]:
+                        self._recent_tts[" ".join(tts_out.strip(" .,!?;:-—।").lower().split())] = time.monotonic()
                     return {
                         "type": "transcription",
                         "direction": self.direction,
@@ -244,6 +247,23 @@ class RealTimePipeline:
         else:
             guardrail_changed = guardrail_result["processed"] != guardrail_result["original"]
             tts_text = guardrail_result["processed"] if guardrail_changed else trans_meta["tts_text"]
+
+        # Suppress translated-TTS echo loops even when ASR transcribes the echo slightly differently.
+        if tts_text:
+            tts_key = " ".join(tts_text.strip(" .,!?;:-—।").lower().split())
+            last_tts_seen = self._recent_tts.get(tts_key)
+            if last_tts_seen is not None and (now_mono - last_tts_seen) < self._echo_dedup_window_s:
+                logger.info(
+                    "Suppressed duplicate translated TTS echo (call=%s, delta=%.2fs)",
+                    self.call.id if self.call else None,
+                    now_mono - last_tts_seen,
+                )
+                tts_text = ""
+            else:
+                self._recent_tts[tts_key] = now_mono
+                if len(self._recent_tts) > 50:
+                    cutoff = now_mono - self._echo_dedup_window_s
+                    self._recent_tts = {k: v for k, v in self._recent_tts.items() if v >= cutoff}
 
         # Persist final full transcription record
         transcription = None

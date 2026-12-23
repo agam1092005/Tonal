@@ -278,7 +278,7 @@ final class AppController: ObservableObject {
 
             do {
                 try await micCapture.start(
-                    inputDeviceID: physicalMic?.deviceID,
+                    inputDeviceUID: physicalMic?.uid,
                     onPCMChunk: { [weak self] data in
                         guard let self else { return }
                         if self.isMicMuted { return }
