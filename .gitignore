@@ -76,6 +76,7 @@ yarn-error.log*
 # Project specific
 .agents/tasks/review.json
 .agents/tasks/review.md
-!frontend/src/lib/
 backend/gcp-tts-key.json
 *-key.json
+macos/.build/
+macos/TonalAI.app/

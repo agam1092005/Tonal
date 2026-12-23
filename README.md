@@ -2,9 +2,9 @@
 
 **Real-time, guardrail-protected cross-language communication for global client, sales, and support calls.**
 
-Tonal AI is a production-grade voice translation platform built for high-stakes conversations where language barriers and unvetted translations carry real business risk. Deployed initially as a participant-side Chrome extension (Manifest V3 via `chrome.tabCapture`—no meeting bot required) backed by a hardened, Dockerized cloud backend, Tonal AI translates speech in real time while preserving natural tone, intent, and organizational policy.
+Tonal AI is a production-grade voice translation platform built for high-stakes conversations where language barriers and unvetted translations carry real business risk. Deployed as a **native macOS menu bar application** (`TonalAI.app` using Swift, SwiftUI, ScreenCaptureKit, CoreAudio, and AVFoundation—no meeting bot or browser extension required) backed by a hardened, Dockerized cloud backend, Tonal AI translates speech in real time across any app on macOS (Google Meet, Zoom, Teams, Slack, Discord, YouTube) while preserving natural tone, intent, and organizational policy.
 
-> **MVP Scope:** English ↔ Hindi on Google Meet (local preview in v1), with a roadmap expanding to web Teams/Zoom, Japanese/multi-language pairs, native desktop, and virtual microphone injection (v1.1).
+> **MVP Scope:** Native macOS Menu Bar App (`English ↔ Hindi`) with OS-level `ScreenCaptureKit` echo-free capture (`excludesCurrentProcessAudio = true`), Apple hardware voice-processing AEC on the outgoing mic, and explicit CoreAudio virtual-cable routing (`BlackHole 2ch`). Roadmap expands to Japanese/multi-language pairs and native Windows/Linux clients.
 
 ---
 
@@ -23,8 +23,9 @@ Generic live translators optimize for speed at the expense of accuracy, complian
 ## Architecture Overview
 
 ```
-Chrome Extension (Manifest V3)
-  └─ chrome.tabCapture → 16-bit PCM (16kHz) → WebSocket (TLS)
+macOS Menu Bar App (Swift / SwiftUI — TonalAI.app)
+  ├─ Incoming: ScreenCaptureKit (excludesCurrentProcessAudio) → 16kHz PCM16 binary WS
+  └─ Outgoing: AVAudioEngine (hardware AEC) → 16kHz PCM16 binary WS → BlackHole 2ch
                                                │
                                     Nginx Reverse Proxy
                                (Blue-Green Zero-Downtime Switch)
@@ -54,7 +55,7 @@ For full system diagrams, WebSocket protocol specs, and database schema, see [AR
 |---|---|---|
 | **Phase 1 — Foundation** | Django 4.2 + ASGI/Uvicorn + Channels + Redis, PostgreSQL models & migrations, JWT auth, Docker Compose, GitHub Actions CI/CD, live `/api/health/` DB+Redis ping | Complete |
 | **Phase 2 — Core Services** | Translation service (AWS Translate + Redis cache + OPUS MT fallback), Guardrail engine (sensitive holds, register, EN/HI profanity), Google Cloud TTS streaming, speaker embedding service + Celery task wiring, Blue-Green Docker deployment | Complete |
-| **Phase 3 — Extension & Real-Time** | Chrome Extension (Manifest V3, `chrome.tabCapture`, WebSocket client), AWS Transcribe streaming ASR, end-to-end live pipeline (`ws/call/<call_id>/`) | Complete |
+| **Phase 3 — Client & Real-Time** | Native macOS Menu Bar App (`macos/TonalBar`, ScreenCaptureKit, CoreAudio, direct binary PCM16 WebSocket), AWS Transcribe streaming ASR, end-to-end live pipeline (`ws/call/<call_id>/`) | Complete |
 | **Phase 4 — Post-Call & Observability** | Session notes extraction, approval-gated UI, Notion sync w/ PII masking, stage-by-stage latency/cost/error telemetry (`/api/metrics/`, optional JSON logs) | Complete |
 | **Phase 5 — Quality & Production** | 50+ case evaluation benchmark, integration/load testing, AWS production hardening | Next |
 
@@ -118,6 +119,19 @@ In a second terminal (optional, for async voice embedding tasks):
 cd backend
 celery -A config worker -l info
 ```
+
+### Build & Run the Native macOS Menu Bar App
+
+```bash
+# Optional: install BlackHole 2ch for two-way outgoing voice injection into Meet/Zoom/Teams
+brew install --cask blackhole-2ch
+
+# Build TonalAI.app
+./macos/build-app.sh
+open macos/TonalAI.app
+```
+
+On first launch, grant **Screen & System Audio Recording** and **Microphone** permissions in macOS System Settings.
 
 ---
 
@@ -221,15 +235,11 @@ black --check --exclude migrations core api calls config manage.py
 Tonal/
 ├── admin-dashboard/           # Minimal Production Admin Console (React + TS + Vite)
 │   └── src/                   # Overview, Calls, Guardrails/HITL, Users & RBAC Matrix, Blue-Green Ops
-├── frontend/                  # Chrome Extension (Manifest V3, React + TypeScript + Webpack)
-│   ├── manifest.json          # MV3 manifest (tabCapture, storage, Google Meet host)
-│   ├── src/
-│   │   ├── popup.tsx          # Call controls, language pair, guardrail toggles, HITL hold banner
-│   │   ├── options.tsx        # Backend/WS URL config & voice sample upload
-│   │   ├── background.ts      # Service worker & WebSocket lifecycle
-│   │   ├── content.ts         # Google Meet room status monitor
-│   │   └── lib/               # Auth, 16kHz PCM audio, reconnecting WebSocket client
-│   └── webpack.config.js
+├── macos/                     # Native macOS Menu Bar App (Swift, SwiftUI, ScreenCaptureKit, CoreAudio)
+│   ├── Package.swift          # SwiftPM package definition
+│   ├── Info.plist             # LSUIElement menu bar app config & permission descriptions
+│   ├── build-app.sh           # Builds & ad-hoc signs TonalAI.app
+│   └── Sources/TonalBar/      # AppController, SystemAudioCapture, MicAudioCapture, PCMPlayer, WebSocket, MenuBarView
 ├── backend/
 │   ├── config/                # Django settings, ASGI/WSGI, Channels routing, Celery config
 │   ├── core/                  # Custom User, VoiceProfile, GuardrailSettings, post_save signals

@@ -14,8 +14,8 @@ backend/gcp-tts-key.json
 **/venv/
 **/node_modules/
 .agents/
-frontend/
 admin-dashboard/
+macos/
 docs/
 deploy/
 *.md

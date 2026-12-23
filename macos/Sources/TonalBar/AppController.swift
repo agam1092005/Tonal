@@ -1,0 +1,306 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class AppController: ObservableObject {
+    @Published var isSignedIn: Bool = false
+    @Published var userEmail: String = ""
+    @Published var isCallActive: Bool = false
+    @Published var incomingStatus: ConnectionStatus = .disconnected
+    @Published var outgoingStatus: ConnectionStatus = .disconnected
+    @Published var errorMessage: String?
+
+    @Published var sourceLang: LanguageOption = .en
+    @Published var targetLang: LanguageOption = .hi
+    @Published var voiceGender: VoiceGenderOption = .male
+    @Published var twoWayEnabled: Bool = false
+    @Published var guardrails: GuardrailConfig = GuardrailConfig()
+
+    @Published var outputDevices: [AudioOutputDevice] = []
+    @Published var virtualOutputUID: String = ""
+    @Published var apiBaseURL: String = "http://localhost:8000"
+    @Published var wsBaseURL: String = "ws://localhost:8000"
+
+    @Published var transcripts: [TranscriptEntry] = []
+    @Published var activeHold: HoldPrompt?
+
+    private let auth = AuthService()
+    private let systemCapture = SystemAudioCapture()
+    private let micCapture = MicAudioCapture()
+    private let incomingPlayer = PCMPlayer()
+    private let outgoingPlayer = PCMPlayer()
+    private let incomingSocket = TonalWebSocket()
+    private let outgoingSocket = TonalWebSocket()
+
+    init() {
+        sourceLang = auth.sourceLang
+        targetLang = auth.targetLang
+        voiceGender = auth.voiceGender
+        twoWayEnabled = auth.twoWayEnabled
+        guardrails = auth.guardrails
+        apiBaseURL = auth.apiBaseURL
+        wsBaseURL = auth.wsBaseURL
+        virtualOutputUID = auth.virtualOutputUID
+        userEmail = auth.userEmail ?? ""
+        isSignedIn = auth.isSignedIn
+        refreshAudioDevices()
+    }
+
+    var overallStatus: ConnectionStatus {
+        if incomingStatus == .error || (twoWayEnabled && outgoingStatus == .error) {
+            return .error
+        }
+        if incomingStatus == .connected {
+            return .connected
+        }
+        if incomingStatus == .connecting || outgoingStatus == .connecting {
+            return .connecting
+        }
+        return .disconnected
+    }
+
+    var hasVirtualCableSelected: Bool {
+        outputDevices.first(where: { $0.uid == virtualOutputUID })?.isVirtualCable == true
+    }
+
+    var selectedVirtualDeviceName: String {
+        outputDevices.first(where: { $0.uid == virtualOutputUID })?.name ?? "None selected"
+    }
+
+    func refreshAudioDevices() {
+        outputDevices = AudioDeviceManager.outputDevices()
+        if virtualOutputUID.isEmpty || !outputDevices.contains(where: { $0.uid == virtualOutputUID }) {
+            if let blackHole = outputDevices.first(where: { $0.isVirtualCable }) {
+                virtualOutputUID = blackHole.uid
+                auth.virtualOutputUID = blackHole.uid
+            } else {
+                virtualOutputUID = ""
+            }
+        }
+    }
+
+    func persistPreferences() {
+        auth.sourceLang = sourceLang
+        auth.targetLang = targetLang
+        auth.voiceGender = voiceGender
+        auth.twoWayEnabled = twoWayEnabled
+        auth.guardrails = guardrails
+        auth.virtualOutputUID = virtualOutputUID
+        auth.apiBaseURL = apiBaseURL
+        auth.wsBaseURL = wsBaseURL
+    }
+
+    func signIn(email: String, password: String) async {
+        errorMessage = nil
+        persistPreferences()
+        do {
+            _ = try await auth.login(email: email, password: password)
+            userEmail = auth.userEmail ?? email
+            isSignedIn = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func signOut() {
+        stopCall()
+        auth.signOut()
+        isSignedIn = false
+        userEmail = ""
+        errorMessage = nil
+    }
+
+    func startCall() async {
+        guard !isCallActive else { return }
+        errorMessage = nil
+        transcripts.removeAll()
+        activeHold = nil
+        persistPreferences()
+        refreshAudioDevices()
+
+        let token: String
+        do {
+            token = try await auth.validAccessToken()
+        } catch {
+            errorMessage = error.localizedDescription
+            isSignedIn = false
+            return
+        }
+
+        // Configure incoming playback on the macOS default output device.
+        do {
+            try incomingPlayer.configure(outputDeviceUID: nil)
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+
+        // For two-way mic injection, require an explicit output device (never silently fall back to speakers).
+        if twoWayEnabled {
+            if virtualOutputUID.isEmpty {
+                errorMessage = "Two-way mic needs a virtual cable output (e.g. BlackHole 2ch). Install BlackHole or turn off Two-way mic."
+                return
+            }
+            do {
+                try outgoingPlayer.configure(outputDeviceUID: virtualOutputUID)
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+        }
+
+        isCallActive = true
+        wireSocketCallbacks(socket: incomingSocket, direction: .incoming, player: incomingPlayer)
+
+        incomingSocket.connect(config: .init(
+            wsBaseURL: wsBaseURL,
+            callID: UUID().uuidString.lowercased(),
+            token: token,
+            sourceLang: sourceLang,
+            targetLang: targetLang,
+            voiceGender: voiceGender,
+            direction: .incoming,
+            guardrails: guardrails
+        ))
+
+        do {
+            try await systemCapture.start(
+                onPCMChunk: { [weak self] data in
+                    self?.incomingSocket.sendPCM(data)
+                },
+                onError: { [weak self] err in
+                    Task { @MainActor in
+                        self?.errorMessage = err.localizedDescription
+                    }
+                }
+            )
+        } catch {
+            stopCall()
+            errorMessage = error.localizedDescription
+            return
+        }
+
+        if twoWayEnabled {
+            wireSocketCallbacks(socket: outgoingSocket, direction: .outgoing, player: outgoingPlayer)
+            // Outgoing mic translates YOUR language (targetLang) into THEIR language (sourceLang).
+            outgoingSocket.connect(config: .init(
+                wsBaseURL: wsBaseURL,
+                callID: UUID().uuidString.lowercased(),
+                token: token,
+                sourceLang: targetLang,
+                targetLang: sourceLang,
+                voiceGender: voiceGender,
+                direction: .outgoing,
+                guardrails: guardrails
+            ))
+
+            do {
+                try await micCapture.start { [weak self] data in
+                    self?.outgoingSocket.sendPCM(data)
+                }
+            } catch {
+                outgoingSocket.disconnect()
+                outgoingStatus = .error
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func stopCall() {
+        isCallActive = false
+        incomingSocket.disconnect()
+        outgoingSocket.disconnect()
+        micCapture.stop()
+        incomingPlayer.stop()
+        outgoingPlayer.stop()
+        incomingStatus = .disconnected
+        outgoingStatus = .disconnected
+        activeHold = nil
+        Task {
+            await systemCapture.stop()
+        }
+    }
+
+    func decideHold(approved: Bool) {
+        guard let hold = activeHold else { return }
+        let socket = hold.direction == .incoming ? incomingSocket : outgoingSocket
+        socket.sendGuardrailApproval(holdID: hold.holdID, approved: approved)
+        activeHold = nil
+    }
+
+    private func wireSocketCallbacks(socket: TonalWebSocket, direction: StreamDirection, player: PCMPlayer) {
+        socket.onStatusChange = { [weak self] status in
+            Task { @MainActor in
+                guard let self else { return }
+                if direction == .incoming {
+                    self.incomingStatus = status
+                } else {
+                    self.outgoingStatus = status
+                }
+            }
+        }
+
+        socket.onAuthFailure = { [weak self] message in
+            Task { @MainActor in
+                self?.stopCall()
+                self?.auth.signOut()
+                self?.isSignedIn = false
+                self?.errorMessage = message
+            }
+        }
+
+        socket.onError = { [weak self] message in
+            Task { @MainActor in
+                self?.errorMessage = message
+            }
+        }
+
+        socket.onMessage = { [weak self] msg in
+            Task { @MainActor in
+                self?.handleServerMessage(msg, direction: direction, player: player)
+            }
+        }
+    }
+
+    private func handleServerMessage(_ msg: ServerMessage, direction: StreamDirection, player: PCMPlayer) {
+        switch msg.type {
+        case "transcription":
+            guard let original = msg.text, !original.trimmingCharacters(in: .whitespaces).isEmpty else {
+                return
+            }
+            let isFinal = msg.is_final ?? false
+            let entry = TranscriptEntry(
+                direction: direction,
+                original: original,
+                translated: msg.translatedText,
+                isFinal: isFinal
+            )
+            if let lastIdx = transcripts.lastIndex(where: { $0.direction == direction && !$0.isFinal }) {
+                transcripts[lastIdx] = entry
+            } else {
+                transcripts.append(entry)
+                if transcripts.count > 12 {
+                    transcripts.removeFirst(transcripts.count - 12)
+                }
+            }
+
+        case "guardrail_hold":
+            let text = msg.translatedText ?? msg.originalText ?? ""
+            activeHold = HoldPrompt(
+                id: "\(direction.rawValue)-\(msg.holdId ?? 0)-\(UUID().uuidString)",
+                direction: direction,
+                holdID: msg.holdId,
+                reason: msg.holdReason ?? "Sensitive data hold",
+                text: text
+            )
+
+        case "tts":
+            if let base64 = msg.audio, let audioData = Data(base64Encoded: base64) {
+                player.enqueue(pcmOrWavData: audioData)
+            }
+
+        default:
+            break
+        }
+    }
+}
