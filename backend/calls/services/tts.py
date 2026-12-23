@@ -119,7 +119,13 @@ class TTSService:
             return self.voice_id
         return ELEVENLABS_DEFAULT_VOICES.get(self.voice_gender, ELEVENLABS_DEFAULT_VOICES["male"])
 
-    def _stream_elevenlabs(self, text: str, user_id: Optional[int] = None) -> Iterator[bytes]:
+    def _stream_elevenlabs(
+        self,
+        text: str,
+        user_id: Optional[int] = None,
+        speed: float = 1.0,
+        style: float = 0.05,
+    ) -> Iterator[bytes]:
         voice_id = self._resolve_elevenlabs_voice_id()
         start = time.monotonic()
         first_chunk_ms: Optional[float] = None
@@ -129,6 +135,13 @@ class TTSService:
         payload = {
             "text": text,
             "model_id": self.elevenlabs_model_id,
+            "voice_settings": {
+                "stability": 0.45,
+                "similarity_boost": 0.80,
+                "style": round(max(0.0, min(0.5, style)), 2),
+                "use_speaker_boost": True,
+                "speed": round(max(0.90, min(1.18, speed)), 2),
+            },
         }
         headers = {
             "xi-api-key": self.elevenlabs_api_key,
@@ -209,21 +222,33 @@ class TTSService:
         )
         return response.audio_content
 
-    def synthesize(self, text: str, user_id: Optional[int] = None) -> bytes:
+    def synthesize(
+        self,
+        text: str,
+        user_id: Optional[int] = None,
+        speed: float = 1.0,
+        style: float = 0.05,
+    ) -> bytes:
         """Synthesize text to 16-bit PCM (LINEAR16, 16kHz) audio bytes."""
         if self.provider == "elevenlabs":
             try:
-                return b"".join(self._stream_elevenlabs(text, user_id=user_id))
+                return b"".join(self._stream_elevenlabs(text, user_id=user_id, speed=speed, style=style))
             except Exception as exc:
                 logger.warning("ElevenLabs TTS failed, falling back to GCP Neural2: %s", exc)
         return self._synthesize_gcp(text, user_id=user_id)
 
-    def synthesize_streaming(self, text: str, user_id: Optional[int] = None) -> Iterator[bytes]:
+    def synthesize_streaming(
+        self,
+        text: str,
+        user_id: Optional[int] = None,
+        speed: float = 1.0,
+        style: float = 0.05,
+    ) -> Iterator[bytes]:
         """Yield synthesized PCM16 chunks in real time for low-TTFA streaming playback."""
         if self.provider == "elevenlabs":
             yielded_any = False
             try:
-                for chunk in self._stream_elevenlabs(text, user_id=user_id):
+                for chunk in self._stream_elevenlabs(text, user_id=user_id, speed=speed, style=style):
                     yielded_any = True
                     yield chunk
                 return

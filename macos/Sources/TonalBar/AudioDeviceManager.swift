@@ -79,6 +79,47 @@ enum AudioDeviceManager {
         return deviceID
     }
 
+    static func defaultOutputDeviceID() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var deviceID: AudioDeviceID = kAudioObjectUnknown
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID) == noErr,
+              deviceID != kAudioObjectUnknown else {
+            return nil
+        }
+        return deviceID
+    }
+
+    /// Detects whether headphones/earbuds/AirPods are the active output (enables unrestricted full-duplex).
+    static func isHeadphonesActive() -> Bool {
+        guard let outputID = defaultOutputDeviceID(),
+              let name = stringProperty(deviceID: outputID, selector: kAudioObjectPropertyName) else {
+            return false
+        }
+        let lower = name.lowercased()
+        let hints = ["airpods", "headphone", "headset", "earbuds", "beats", "bose", "sony", "jabra", "sennheiser", "wh-", "wf-"]
+        if hints.contains(where: { lower.contains($0) }) {
+            return true
+        }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        if AudioObjectGetPropertyData(outputID, &address, 0, nil, &size, &transport) == noErr {
+            if transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE {
+                return true
+            }
+        }
+        return false
+    }
+
     @discardableResult
     static func setDefaultInputDevice(_ deviceID: AudioDeviceID) -> OSStatus {
         var address = AudioObjectPropertyAddress(

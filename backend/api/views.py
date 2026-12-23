@@ -14,7 +14,7 @@ from django.db import connection
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from core.models import GuardrailSettings, VoiceProfile
+from core.models import GlossaryTerm, GuardrailSettings, VoiceProfile
 from calls.models import Call, GuardrailAction, MeetingNote, Transcription
 from calls.services.guardrails import GuardrailProcessor
 from calls.services.notes import MeetingNoteGenerator
@@ -23,7 +23,13 @@ from calls.services.observability import collect_metrics
 from calls.services.translation import TranslationService
 from calls.services.tts import TTSService
 from calls.tasks import extract_voice_embedding
-from .serializers import UserRegistrationSerializer, UserSerializer, GuardrailSettingsSerializer, VoiceSampleSerializer
+from .serializers import (
+    GlossaryTermSerializer,
+    GuardrailSettingsSerializer,
+    UserRegistrationSerializer,
+    UserSerializer,
+    VoiceSampleSerializer,
+)
 
 
 class HealthCheckView(APIView):
@@ -435,3 +441,46 @@ class MetricsView(APIView):
 
     def get(self, request):
         return Response(collect_metrics(request.user), status=status.HTTP_200_OK)
+
+
+class GlossaryView(APIView):
+    """List or create custom dictionary / pronunciation memory terms for the authenticated user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        terms = GlossaryTerm.objects.filter(user=request.user).order_by("source_term")
+        return Response(GlossaryTermSerializer(terms, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        source = str(request.data.get("source_term", "")).strip()
+        existing = GlossaryTerm.objects.filter(user=request.user, source_term=source).first() if source else None
+        serializer = (
+            GlossaryTermSerializer(existing, data=request.data, partial=True)
+            if existing
+            else GlossaryTermSerializer(data=request.data)
+        )
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        term = serializer.save(user=request.user)
+        code = status.HTTP_200_OK if existing else status.HTTP_201_CREATED
+        return Response(GlossaryTermSerializer(term).data, status=code)
+
+
+class GlossaryTermDetailView(APIView):
+    """Update or delete a single custom glossary term owned by the authenticated user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, term_id):
+        term = get_object_or_404(GlossaryTerm, id=term_id, user=request.user)
+        serializer = GlossaryTermSerializer(term, data=request.data, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, term_id):
+        term = get_object_or_404(GlossaryTerm, id=term_id, user=request.user)
+        term.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

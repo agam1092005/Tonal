@@ -1,7 +1,7 @@
 """API serializers for Tonal backend."""
 
 from rest_framework import serializers
-from core.models import User, GuardrailSettings
+from core.models import GlossaryTerm, GuardrailSettings, User
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
@@ -42,3 +42,24 @@ class VoiceSampleSerializer(serializers.Serializer):
     """Serializer for voice sample upload."""
 
     audio_file = serializers.FileField()
+
+
+class GlossaryTermSerializer(serializers.ModelSerializer):
+    """Serializer for custom dictionary and pronunciation memory entries."""
+
+    class Meta:
+        model = GlossaryTerm
+        fields = ("id", "source_term", "target_term", "pronunciation_hint", "case_sensitive", "is_active", "created_at")
+        read_only_fields = ("id", "created_at")
+
+    def validate_source_term(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("source_term cannot be empty.")
+        return cleaned
+
+    def validate_target_term(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("target_term cannot be empty.")
+        return cleaned

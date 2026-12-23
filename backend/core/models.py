@@ -63,3 +63,22 @@ class GuardrailSettings(models.Model):
 
     def __str__(self):
         return f"GuardrailSettings for {self.user.email}"
+
+
+class GlossaryTerm(models.Model):
+    """Per-user custom dictionary & pronunciation memory for brand names, acronyms, and jargon."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="glossary_terms")
+    source_term = models.CharField(max_length=120)
+    target_term = models.CharField(max_length=160)
+    pronunciation_hint = models.CharField(max_length=160, blank=True, default="")
+    case_sensitive = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("user", "source_term")
+        ordering = ["source_term"]
+
+    def __str__(self):
+        return f"{self.source_term} -> {self.target_term}"

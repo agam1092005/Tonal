@@ -70,6 +70,15 @@ struct HoldPrompt: Identifiable, Equatable {
     let text: String
 }
 
+struct GlossaryEntry: Identifiable, Codable, Equatable {
+    let id: Int
+    let source_term: String
+    let target_term: String
+    let pronunciation_hint: String?
+    let case_sensitive: Bool?
+    let is_active: Bool?
+}
+
 struct ServerMessage: Decodable {
     let type: String
     let direction: String?

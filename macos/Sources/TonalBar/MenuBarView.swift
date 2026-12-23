@@ -21,6 +21,9 @@ struct MenuBarView: View {
     @State private var password = ""
     @State private var showSettings = false
     @State private var isStarting = false
+    @State private var newSourceTerm = ""
+    @State private var newTargetTerm = ""
+    @State private var newHint = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -361,6 +364,11 @@ struct MenuBarView: View {
                 .background(Hallmark.surface)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Hallmark.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                Text(controller.usingHeadphones ? "Full-duplex (headphones)" : "Full-duplex double-talk AEC (speakers)")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Hallmark.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // Primary Start / Mute / End controls
@@ -429,6 +437,63 @@ struct MenuBarView: View {
             .buttonStyle(.borderedProminent)
             .tint(Hallmark.accent)
             .controlSize(.small)
+
+            if controller.isSignedIn {
+                Divider().overlay(Hallmark.border).padding(.vertical, 4)
+
+                Text("Dictionary & pronunciation")
+                    .font(.system(size: 12, weight: .semibold))
+
+                HStack(spacing: 6) {
+                    TextField("Term (e.g. ARR)", text: $newSourceTerm)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Keep/translate as", text: $newTargetTerm)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                HStack(spacing: 6) {
+                    TextField("Pronunciation hint (optional)", text: $newHint)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Add") {
+                        let s = newSourceTerm
+                        let t = newTargetTerm
+                        let h = newHint
+                        newSourceTerm = ""
+                        newTargetTerm = ""
+                        newHint = ""
+                        Task { await controller.addGlossaryTerm(source: s, target: t, pronunciationHint: h) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(newSourceTerm.trimmingCharacters(in: .whitespaces).isEmpty || newTargetTerm.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+
+                if !controller.glossaryTerms.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(controller.glossaryTerms) { term in
+                                HStack {
+                                    Text("\(term.source_term) → \(term.target_term)")
+                                        .font(.system(size: 11))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Button("Remove") {
+                                        Task { await controller.deleteGlossaryTerm(id: term.id) }
+                                    }
+                                    .font(.system(size: 10))
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(Hallmark.danger)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 88)
+                    .padding(7)
+                    .background(Hallmark.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Hallmark.border, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            }
         }
         .padding(14)
     }

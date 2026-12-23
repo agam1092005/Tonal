@@ -3,10 +3,20 @@
 import base64
 import logging
 import time
-from typing import Optional
+from typing import List, Optional
 
 from calls.models import Transcription
 from calls.services.guardrails import GuardrailProcessor
+from calls.services.speech_utils import (
+    compute_unspoken_tail,
+    detect_prosody_style,
+    estimate_speaking_speed,
+    extract_ready_clause,
+    protect_terms,
+    restore_terms,
+    should_passthrough_language,
+    strip_fillers,
+)
 from calls.services.translation import TranslationService
 from calls.services.tts import TTSService
 
@@ -35,6 +45,7 @@ class RealTimePipeline:
         translation_service: Optional[TranslationService] = None,
         guardrail_processor: Optional[GuardrailProcessor] = None,
         tts_service: Optional[TTSService] = None,
+        glossary_terms: Optional[List] = None,
     ):
         self.user = user
         self.call = call
@@ -58,8 +69,20 @@ class RealTimePipeline:
             voice_gender=voice_gender,
             voice_id=cloned_voice_id,
         )
+        self.glossary_terms = glossary_terms if glossary_terms is not None else self._load_glossary(user)
         self._recent_finals: dict[str, float] = {}
         self._echo_dedup_window_s = 5.0
+        self._emitted_by_result: dict[str, str] = {}
+
+    def _load_glossary(self, user) -> List:
+        if user is None:
+            return []
+        try:
+            from core.models import GlossaryTerm
+
+            return list(GlossaryTerm.objects.filter(user=user, is_active=True))
+        except Exception:
+            return []
 
     def warmup(self) -> None:
         """Eagerly initialize Translate and TTS SDK clients to avoid first-turn cold-start latency."""
@@ -72,36 +95,103 @@ class RealTimePipeline:
         except Exception as exc:
             logger.debug("TTS client warmup skipped: %s", exc)
 
-    def process_transcript(self, asr_result: dict, target_register: str = "formal") -> dict:
-        """Process a single ASR result through translation and guardrails.
+    def _translate_with_intelligence(self, raw_text: str) -> dict:
+        """Run filler cleanup, glossary/acronym protection, and code-switch passthrough."""
+        cleaned = strip_fillers(raw_text)
+        if should_passthrough_language(cleaned, self.source_lang, self.target_lang):
+            _, mappings = protect_terms(cleaned, self.glossary_terms, protect_acronyms=False)
+            display_text = restore_terms(cleaned, mappings, for_tts=False)
+            tts_text = restore_terms(cleaned, mappings, for_tts=True)
+            return {
+                "translated": display_text,
+                "tts_text": tts_text,
+                "provider": "code_switch_passthrough",
+                "cached": False,
+                "latency_ms": 0.0,
+            }
 
-        Saves final transcripts to PostgreSQL and returns a structured stage payload
-        ready for the WebSocket consumer to emit (and optionally hold for HITL approval).
-        """
+        protected, mappings = protect_terms(cleaned, self.glossary_terms, protect_acronyms=True)
+        trans_meta = self.translation_service.translate_with_metadata(protected)
+        display_text = restore_terms(trans_meta["translated"], mappings, for_tts=False)
+        tts_text = restore_terms(trans_meta["translated"], mappings, for_tts=True)
+        return {
+            "translated": display_text,
+            "tts_text": tts_text,
+            "provider": trans_meta["provider"],
+            "cached": trans_meta["cached"],
+            "latency_ms": trans_meta["latency_ms"],
+        }
+
+    def process_transcript(self, asr_result: dict, target_register: str = "formal") -> dict:
+        """Process a single ASR result through stabilized-clause streaming, translation, and guardrails."""
         start = time.monotonic()
         original_text = asr_result.get("text", "")
+        stable_text = asr_result.get("stable_text") or ""
+        result_id = asr_result.get("result_id") or ""
         is_final = bool(asr_result.get("is_final", False))
         confidence = asr_result.get("confidence")
         timestamp = asr_result.get("timestamp", time.time())
+        end_time = asr_result.get("end_time")
+        duration_s = (float(end_time) - float(timestamp)) if end_time is not None else None
 
+        # Speculative clause-by-clause translation while the speaker is still talking.
         if not is_final:
+            if result_id and stable_text:
+                already_emitted = self._emitted_by_result.get(result_id, "")
+                ready_clause = extract_ready_clause(stable_text, already_emitted)
+                if ready_clause:
+                    updated_prefix = f"{already_emitted} {ready_clause}".strip() if already_emitted else ready_clause
+                    self._emitted_by_result[result_id] = updated_prefix
+                    t_start = time.monotonic()
+                    trans_meta = self._translate_with_intelligence(ready_clause)
+                    translation_ms = round((time.monotonic() - t_start) * 1000, 2)
+                    guardrail_result = self.guardrail_processor.process(
+                        trans_meta["translated"], target_register=target_register
+                    )
+                    guardrail_changed = guardrail_result["processed"] != guardrail_result["original"]
+                    tts_out = guardrail_result["processed"] if guardrail_changed else trans_meta["tts_text"]
+                    return {
+                        "type": "transcription",
+                        "direction": self.direction,
+                        "text": ready_clause,
+                        "translatedText": guardrail_result["processed"],
+                        "ttsText": "" if guardrail_result["holds_active"] else tts_out,
+                        "confidence": confidence,
+                        "is_final": False,
+                        "is_clause": True,
+                        "timestamp": timestamp,
+                        "provider": trans_meta["provider"],
+                        "cached": trans_meta["cached"],
+                        "holds_active": guardrail_result["holds_active"],
+                        "actions": guardrail_result["actions"],
+                        "speed": estimate_speaking_speed(ready_clause, duration_s),
+                        "style": detect_prosody_style(ready_clause),
+                        "metrics": {
+                            "asr_ms": asr_result.get("latency_ms", 0.0),
+                            "translation_ms": translation_ms,
+                            "guardrail_ms": 0.0,
+                            "total_ms": round((time.monotonic() - start) * 1000, 2),
+                        },
+                    }
             return {
                 "type": "transcription",
                 "text": original_text,
                 "confidence": confidence,
                 "is_final": False,
+                "is_clause": False,
                 "timestamp": timestamp,
                 "holds_active": False,
             }
 
         # Ignore tiny noise/punctuation-only ASR fragments (< 2 words or < 5 chars)
-        cleaned = original_text.strip(" .,!?;:-—")
+        cleaned = original_text.strip(" .,!?;:-—।")
         if len(cleaned) < 5 or (len(cleaned.split()) < 2 and len(cleaned) < 8):
             return {
                 "type": "transcription",
                 "text": original_text,
                 "confidence": confidence,
                 "is_final": False,
+                "is_clause": False,
                 "timestamp": timestamp,
                 "holds_active": False,
             }
@@ -121,6 +211,7 @@ class RealTimePipeline:
                 "text": original_text,
                 "confidence": confidence,
                 "is_final": False,
+                "is_clause": False,
                 "timestamp": timestamp,
                 "holds_active": False,
             }
@@ -129,9 +220,11 @@ class RealTimePipeline:
             cutoff = now_mono - self._echo_dedup_window_s
             self._recent_finals = {k: v for k, v in self._recent_finals.items() if v >= cutoff}
 
-        # Stage 1: Translation
+        already_emitted = self._emitted_by_result.pop(result_id, "") if result_id else ""
+
+        # Stage 1: Translation (full text for accurate record & notes)
         t_start = time.monotonic()
-        trans_meta = self.translation_service.translate_with_metadata(original_text)
+        trans_meta = self._translate_with_intelligence(original_text)
         translated_text = trans_meta["translated"]
         translation_ms = round((time.monotonic() - t_start) * 1000, 2)
 
@@ -140,7 +233,19 @@ class RealTimePipeline:
         guardrail_result = self.guardrail_processor.process(translated_text, target_register=target_register)
         guardrail_ms = round((time.monotonic() - g_start) * 1000, 2)
 
-        # Persist final transcription record
+        # Only speak the unspoken tail if clause streaming already spoke the prefix.
+        unspoken_source = compute_unspoken_tail(original_text, already_emitted)
+        if already_emitted:
+            if len(unspoken_source.strip(" .,!?;:-—।")) >= 2:
+                tail_meta = self._translate_with_intelligence(unspoken_source)
+                tts_text = tail_meta["tts_text"]
+            else:
+                tts_text = ""
+        else:
+            guardrail_changed = guardrail_result["processed"] != guardrail_result["original"]
+            tts_text = guardrail_result["processed"] if guardrail_changed else trans_meta["tts_text"]
+
+        # Persist final full transcription record
         transcription = None
         if self.call is not None:
             transcription = Transcription.objects.create(
@@ -155,12 +260,13 @@ class RealTimePipeline:
 
         total_ms = round((time.monotonic() - start) * 1000, 2)
         logger.info(
-            "Pipeline turn processed (call=%s, trans=%.1fms, guard=%.1fms, total=%.1fms, hold=%s)",
+            "Pipeline turn processed (call=%s, trans=%.1fms, guard=%.1fms, total=%.1fms, hold=%s, provider=%s)",
             self.call.id if self.call else None,
             translation_ms,
             guardrail_ms,
             total_ms,
             guardrail_result["holds_active"],
+            trans_meta["provider"],
         )
 
         return {
@@ -169,13 +275,17 @@ class RealTimePipeline:
             "transcription_id": transcription.id if transcription else None,
             "text": original_text,
             "translatedText": guardrail_result["processed"],
+            "ttsText": tts_text,
             "confidence": confidence,
             "is_final": True,
+            "is_clause": False,
             "timestamp": timestamp,
             "provider": trans_meta["provider"],
             "cached": trans_meta["cached"],
             "holds_active": guardrail_result["holds_active"],
             "actions": guardrail_result["actions"],
+            "speed": estimate_speaking_speed(unspoken_source or original_text, duration_s),
+            "style": detect_prosody_style(unspoken_source or original_text),
             "metrics": {
                 "asr_ms": asr_result.get("latency_ms", 0.0),
                 "translation_ms": translation_ms,
@@ -184,13 +294,31 @@ class RealTimePipeline:
             },
         }
 
-    def iter_tts_payloads(self, text: str, timestamp: Optional[float] = None):
-        """Stream synthesized PCM16 chunks as WebSocket payloads for minimum time-to-first-audio."""
+    def iter_tts_chunks(
+        self,
+        text: str,
+        speed: float = 1.0,
+        style: float = 0.05,
+    ):
+        """Yield raw PCM16 chunks for binary WebSocket streaming."""
+        user_id = self.user.id if self.user else None
+        for chunk in self.tts_service.synthesize_streaming(text, user_id=user_id, speed=speed, style=style):
+            if chunk:
+                yield chunk
+
+    def iter_tts_payloads(
+        self,
+        text: str,
+        timestamp: Optional[float] = None,
+        speed: float = 1.0,
+        style: float = 0.05,
+    ):
+        """Stream synthesized PCM16 chunks as JSON base64 payloads for legacy clients."""
         start = time.monotonic()
         user_id = self.user.id if self.user else None
         ts = timestamp or time.time()
         try:
-            for chunk in self.tts_service.synthesize_streaming(text, user_id=user_id):
+            for chunk in self.tts_service.synthesize_streaming(text, user_id=user_id, speed=speed, style=style):
                 if not chunk:
                     continue
                 yield {

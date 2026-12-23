@@ -582,10 +582,12 @@ class AdminRBACAndAPITests(TestCase):
         self.assertEqual(self.client.get("/api/admin/overview/").status_code, status.HTTP_200_OK)
         self.assertEqual(self.client.get("/api/admin/calls/").status_code, status.HTTP_200_OK)
         self.assertEqual(self.client.get("/api/admin/audit-logs/").status_code, status.HTTP_200_OK)
-        self.assertEqual(
-            self.client.patch(f"/api/admin/users/{self.operator.id}/role/", {"role": "admin"}, format="json").status_code,
-            status.HTTP_403_FORBIDDEN,
+        denied_res = self.client.patch(
+            f"/api/admin/users/{self.operator.id}/role/",
+            {"role": "admin"},
+            format="json",
         )
+        self.assertEqual(denied_res.status_code, status.HTTP_403_FORBIDDEN)
 
         # Owner can list users, view RBAC matrix, and promote operator -> reviewer
         self._auth(self.owner)
@@ -627,3 +629,95 @@ class AdminRBACAndAPITests(TestCase):
         res = self.client.post(f"/api/admin/guardrails/approve/{action.id}/", {"approved": True}, format="json")
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertTrue(GuardrailAction.objects.get(id=action.id).user_approved)
+
+
+class ConversationalPhysicsTests(TestCase):
+    """Tests for code-switching, fillers, glossary memory, clause streaming, and prosody."""
+
+    def test_strip_fillers_and_prosody_helpers(self):
+        from calls.services.speech_utils import detect_prosody_style, estimate_speaking_speed, strip_fillers
+
+        self.assertEqual(strip_fillers("um, uh, hello how are you?"), "hello how are you?")
+        self.assertEqual(strip_fillers("हम्म, मैं ठीक हूँ"), "मैं ठीक हूँ")
+        self.assertEqual(detect_prosody_style("Really?!"), 0.30)
+        self.assertEqual(detect_prosody_style("Are you joining?"), 0.18)
+        self.assertGreater(estimate_speaking_speed("one two three four five six seven eight", 1.5), 1.05)
+        self.assertLess(estimate_speaking_speed("hello there my friend", 3.5), 1.0)
+
+    def test_code_switching_passthrough_and_glossary_protection(self):
+        from calls.services.speech_utils import protect_terms, restore_terms, should_passthrough_language
+        from core.models import GlossaryTerm
+
+        self.assertTrue(should_passthrough_language("See you at 3 PM IST", "hi", "en"))
+        self.assertFalse(should_passthrough_language("कल मिलते हैं", "hi", "en"))
+        self.assertTrue(should_passthrough_language("कल मिलते हैं", "en", "hi"))
+
+        term = GlossaryTerm(source_term="Tonal AI", target_term="Tonal AI", pronunciation_hint="Toe-nal A I")
+        protected, mappings = protect_terms("Welcome to Tonal AI at 3 PM IST", [term])
+        self.assertNotIn("Tonal AI", protected)
+        self.assertEqual(restore_terms(protected, mappings, for_tts=False), "Welcome to Tonal AI at 3 PM IST")
+        self.assertEqual(restore_terms(protected, mappings, for_tts=True), "Welcome to Toe-nal A I at 3 PM IST")
+
+    def test_clause_streaming_and_unspoken_tail(self):
+        from calls.services.speech_utils import compute_unspoken_tail, extract_ready_clause
+
+        clause = extract_ready_clause("Hello everyone, thanks for joining", "")
+        self.assertEqual(clause, "Hello everyone,")
+        self.assertIsNone(extract_ready_clause("Hello everyone, thanks", "Hello everyone,"))
+        tail = compute_unspoken_tail("Hello everyone, thanks for joining today.", "Hello everyone,")
+        self.assertEqual(tail, "thanks for joining today.")
+
+    def test_glossary_api_crud_and_pipeline_integration(self):
+        from calls.services.pipeline import RealTimePipeline
+        from core.models import GlossaryTerm
+
+        user = User.objects.create_user(email="dict@example.com", username="dict", password="pw")
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        create = client.post(
+            "/api/users/glossary",
+            {"source_term": "Tonal", "target_term": "Tonal", "pronunciation_hint": "Toe-nal"},
+            format="json",
+        )
+        self.assertEqual(create.status_code, status.HTTP_201_CREATED)
+        term_id = create.data["id"]
+
+        listed = client.get("/api/users/glossary")
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data), 1)
+
+        mock_trans = MagicMock()
+        mock_trans.translate_with_metadata.return_value = {
+            "translated": "नमस्ते __TGL0__",
+            "provider": "aws_translate",
+            "cached": False,
+            "latency_ms": 12.0,
+        }
+        mock_tts = MagicMock()
+        call = Call.objects.create(user=user)
+        pipeline = RealTimePipeline(
+            user=user,
+            call=call,
+            source_lang="en",
+            target_lang="hi",
+            translation_service=mock_trans,
+            tts_service=mock_tts,
+        )
+        stage = pipeline.process_transcript(
+            {
+                "result_id": "r1",
+                "text": "Hello Tonal",
+                "stable_text": "Hello Tonal,",
+                "is_final": False,
+                "timestamp": 0.0,
+                "end_time": 1.0,
+            }
+        )
+        self.assertTrue(stage["is_clause"])
+        self.assertEqual(stage["translatedText"], "नमस्ते Tonal")
+        self.assertEqual(stage["ttsText"], "नमस्ते Toe-nal")
+
+        deleted = client.delete(f"/api/users/glossary/{term_id}")
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(GlossaryTerm.objects.filter(user=user).count(), 0)

@@ -35,16 +35,24 @@ final class PCMPlayer {
     private let queue = DispatchQueue(label: "ai.tonal.pcm-player")
     private let stateLock = NSLock()
     private var playbackBusyUntil: CFAbsoluteTime = 0
+    private var lastReferenceRMS: Float = 0
     private var isConfigured = false
     private var isRunning = false
     private var configuredDeviceUID: String?
 
     /// Returns true while TTS audio is actively playing or within the room-reverb tail window.
-    /// Used to gate outgoing mic capture so speaker playback never echoes back into ASR.
     var isSpeaking: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
         return CFAbsoluteTimeGetCurrent() < playbackBusyUntil
+    }
+
+    /// Smooth instantaneous reference RMS of Tonal's TTS output for full-duplex double-talk detection.
+    var currentReferenceRMS: Float {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let active = CFAbsoluteTimeGetCurrent() < playbackBusyUntil
+        return active ? lastReferenceRMS : 0
     }
 
     func configure(outputDeviceUID: String?) throws {
@@ -106,12 +114,14 @@ final class PCMPlayer {
                 memcpy(channelData[0], src, Int(frameCount) * 2)
             }
 
-            // Track scheduled playback end time (+750ms tail for room/device acoustic echo).
+            // Track scheduled playback end time (+550ms room-reverb tail) and smooth reference RMS.
+            let chunkRMS = EchoFilter.rms(ofPCM16: pcmBytes)
             let durationSeconds = Double(frameCount) / 16_000.0
             let now = CFAbsoluteTimeGetCurrent()
             self.stateLock.lock()
             let startAt = max(now, self.playbackBusyUntil)
-            self.playbackBusyUntil = startAt + durationSeconds + 0.75
+            self.playbackBusyUntil = startAt + durationSeconds + 0.55
+            self.lastReferenceRMS = max(chunkRMS, self.lastReferenceRMS * 0.72)
             self.stateLock.unlock()
 
             self.playerNode.scheduleBuffer(buffer, completionHandler: nil)
@@ -129,6 +139,7 @@ final class PCMPlayer {
         }
         stateLock.lock()
         playbackBusyUntil = 0
+        lastReferenceRMS = 0
         stateLock.unlock()
     }
 

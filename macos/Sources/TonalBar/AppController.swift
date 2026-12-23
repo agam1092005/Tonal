@@ -27,6 +27,8 @@ final class AppController: ObservableObject {
 
     @Published var transcripts: [TranscriptEntry] = []
     @Published var activeHold: HoldPrompt?
+    @Published var glossaryTerms: [GlossaryEntry] = []
+    @Published var usingHeadphones: Bool = false
     @Published var incomingAudioLevel: Float = 0
     @Published var sawNonSilentIncomingAudio: Bool = false
     @Published var outgoingAudioLevel: Float = 0
@@ -56,6 +58,9 @@ final class AppController: ObservableObject {
         userEmail = auth.userEmail ?? ""
         isSignedIn = auth.isSignedIn
         refreshAudioDevices()
+        if isSignedIn {
+            Task { await loadGlossary() }
+        }
     }
 
     var overallStatus: ConnectionStatus {
@@ -81,6 +86,7 @@ final class AppController: ObservableObject {
 
     func refreshAudioDevices() {
         outputDevices = AudioDeviceManager.outputDevices()
+        usingHeadphones = AudioDeviceManager.isHeadphonesActive()
         if virtualOutputUID.isEmpty || !outputDevices.contains(where: { $0.uid == virtualOutputUID }) {
             if let blackHole = outputDevices.first(where: { $0.isVirtualCable }) {
                 virtualOutputUID = blackHole.uid
@@ -111,6 +117,7 @@ final class AppController: ObservableObject {
             _ = try await auth.login(email: email, password: password)
             userEmail = auth.userEmail ?? email
             isSignedIn = true
+            await loadGlossary()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -188,15 +195,27 @@ final class AppController: ObservableObject {
                 try tap.start(
                     onPCMChunk: { [weak self] data in
                         guard let self else { return }
-                        // Never feed audio back into ASR while Tonal's own TTS is playing (+ tail).
-                        if self.incomingPlayer.isSpeaking { return }
+                        let rms = EchoFilter.rms(ofPCM16: data)
+                        let suppress = EchoFilter.shouldSuppressEcho(
+                            capturedRMS: rms,
+                            referenceTTSRMS: self.incomingPlayer.currentReferenceRMS,
+                            isSpeakingWindow: self.incomingPlayer.isSpeaking,
+                            usingHeadphones: self.usingHeadphones
+                        )
+                        if suppress { return }
                         self.incomingSocket.sendPCM(data)
                     },
                     onLevel: { [weak self] rms in
                         Task { @MainActor in
                             guard let self else { return }
-                            self.incomingAudioLevel = self.incomingPlayer.isSpeaking ? 0 : rms
-                            if !self.incomingPlayer.isSpeaking && rms > 0.002 {
+                            let suppress = EchoFilter.shouldSuppressEcho(
+                                capturedRMS: rms,
+                                referenceTTSRMS: self.incomingPlayer.currentReferenceRMS,
+                                isSpeakingWindow: self.incomingPlayer.isSpeaking,
+                                usingHeadphones: self.usingHeadphones
+                            )
+                            self.incomingAudioLevel = suppress ? 0 : rms
+                            if !suppress && rms > 0.002 {
                                 self.sawNonSilentIncomingAudio = true
                             }
                         }
@@ -262,14 +281,31 @@ final class AppController: ObservableObject {
                     inputDeviceID: physicalMic?.deviceID,
                     onPCMChunk: { [weak self] data in
                         guard let self else { return }
-                        // Gate outgoing mic when user muted mic or while TTS plays to prevent echo.
-                        if self.isMicMuted || self.incomingPlayer.isSpeaking || self.outgoingPlayer.isSpeaking { return }
+                        if self.isMicMuted { return }
+                        let rms = EchoFilter.rms(ofPCM16: data)
+                        let refRMS = max(self.incomingPlayer.currentReferenceRMS, self.outgoingPlayer.currentReferenceRMS)
+                        let speaking = self.incomingPlayer.isSpeaking || self.outgoingPlayer.isSpeaking
+                        if EchoFilter.shouldSuppressEcho(
+                            capturedRMS: rms,
+                            referenceTTSRMS: refRMS,
+                            isSpeakingWindow: speaking,
+                            usingHeadphones: self.usingHeadphones
+                        ) {
+                            return
+                        }
                         self.outgoingSocket.sendPCM(data)
                     },
                     onLevel: { [weak self] rms in
                         Task { @MainActor in
                             guard let self else { return }
-                            let gated = self.isMicMuted || self.incomingPlayer.isSpeaking || self.outgoingPlayer.isSpeaking
+                            let refRMS = max(self.incomingPlayer.currentReferenceRMS, self.outgoingPlayer.currentReferenceRMS)
+                            let speaking = self.incomingPlayer.isSpeaking || self.outgoingPlayer.isSpeaking
+                            let gated = self.isMicMuted || EchoFilter.shouldSuppressEcho(
+                                capturedRMS: rms,
+                                referenceTTSRMS: refRMS,
+                                isSpeakingWindow: speaking,
+                                usingHeadphones: self.usingHeadphones
+                            )
                             self.outgoingAudioLevel = gated ? 0 : rms
                             if !gated && rms > 0.002 {
                                 self.sawNonSilentOutgoingAudio = true
@@ -387,6 +423,65 @@ final class AppController: ObservableObject {
             Task { @MainActor in
                 self?.handleServerMessage(msg, direction: direction, player: player)
             }
+        }
+
+        socket.onBinaryAudio = { _, pcmData in
+            player.enqueue(pcmOrWavData: pcmData)
+        }
+    }
+
+    func loadGlossary() async {
+        guard let token = try? await auth.validAccessToken(),
+              let url = URL(string: "\(apiBaseURL)/api/users/glossary") else {
+            return
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              http.statusCode < 400,
+              let entries = try? JSONDecoder().decode([GlossaryEntry].self, from: data) else {
+            return
+        }
+        glossaryTerms = entries
+    }
+
+    func addGlossaryTerm(source: String, target: String, pronunciationHint: String) async {
+        let s = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, !t.isEmpty,
+              let token = try? await auth.validAccessToken(),
+              let url = URL(string: "\(apiBaseURL)/api/users/glossary") else {
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode([
+            "source_term": s,
+            "target_term": t,
+            "pronunciation_hint": pronunciationHint.trimmingCharacters(in: .whitespacesAndNewlines),
+        ])
+        if let (_, response) = try? await URLSession.shared.data(for: request),
+           let http = response as? HTTPURLResponse,
+           http.statusCode < 400 {
+            await loadGlossary()
+        }
+    }
+
+    func deleteGlossaryTerm(id: Int) async {
+        guard let token = try? await auth.validAccessToken(),
+              let url = URL(string: "\(apiBaseURL)/api/users/glossary/\(id)") else {
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let (_, response) = try? await URLSession.shared.data(for: request),
+           let http = response as? HTTPURLResponse,
+           http.statusCode < 400 {
+            glossaryTerms.removeAll { $0.id == id }
         }
     }
 

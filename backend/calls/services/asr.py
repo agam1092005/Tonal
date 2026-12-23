@@ -54,15 +54,21 @@ class ASRService:
                     for result in transcript.get("Results", []):
                         is_final = not result.get("IsPartial", False)
                         timestamp = float(result.get("StartTime", time.time()))
+                        end_time = result.get("EndTime")
+                        result_id = result.get("ResultId")
                         for alt in result.get("Alternatives", []):
                             text = (alt.get("Transcript") or "").strip()
                             if not text:
                                 continue
                             confidence = alt.get("Confidence")
+                            stable_text = alt.get("StableText")
                             latency_ms = round((time.monotonic() - start) * 1000, 2)
                             yield {
+                                "result_id": result_id,
                                 "timestamp": timestamp,
+                                "end_time": end_time,
                                 "text": text,
+                                "stable_text": stable_text,
                                 "confidence": confidence,
                                 "is_final": is_final,
                                 "latency_ms": latency_ms,
@@ -121,16 +127,39 @@ class ASRService:
             async def handle_transcript_event(self, transcript_event: TranscriptEvent):
                 results = []
                 for r in transcript_event.transcript.results:
-                    alts = [
-                        {
-                            "Transcript": alt.transcript,
-                            "Confidence": None,
-                        }
-                        for alt in r.alternatives
-                    ]
+                    alts = []
+                    for alt in r.alternatives:
+                        items = getattr(alt, "items", None) or []
+                        stable_tokens = []
+                        confidences = []
+                        seen_unstable = False
+                        for item in items:
+                            conf = getattr(item, "confidence", None)
+                            if conf is not None:
+                                confidences.append(float(conf))
+                            if not seen_unstable and getattr(item, "stable", False):
+                                content = getattr(item, "content", "") or ""
+                                item_type = getattr(item, "item_type", "")
+                                if item_type == "punctuation" and stable_tokens:
+                                    stable_tokens[-1] += content
+                                elif content:
+                                    stable_tokens.append(content)
+                            else:
+                                seen_unstable = True
+                        avg_conf = round(sum(confidences) / len(confidences), 3) if confidences else None
+                        stable_text = " ".join(stable_tokens).strip() or None
+                        alts.append(
+                            {
+                                "Transcript": alt.transcript,
+                                "Confidence": avg_conf,
+                                "StableText": stable_text,
+                            }
+                        )
                     results.append(
                         {
+                            "ResultId": getattr(r, "result_id", None),
                             "StartTime": r.start_time or 0.0,
+                            "EndTime": getattr(r, "end_time", None),
                             "IsPartial": r.is_partial,
                             "Alternatives": alts,
                         }

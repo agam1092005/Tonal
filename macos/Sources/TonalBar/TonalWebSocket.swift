@@ -15,6 +15,7 @@ final class TonalWebSocket {
     }
 
     var onMessage: ((ServerMessage) -> Void)?
+    var onBinaryAudio: ((StreamDirection, Data) -> Void)?
     var onStatusChange: ((ConnectionStatus) -> Void)?
     var onAuthFailure: ((String) -> Void)?
     var onError: ((String) -> Void)?
@@ -92,6 +93,7 @@ final class TonalWebSocket {
             "targetLang": config.targetLang.rawValue,
             "voiceGender": config.voiceGender.rawValue,
             "direction": config.direction.rawValue,
+            "binaryTts": true,
             "guardrails": [
                 "sensitiveData": config.guardrails.sensitiveData,
                 "register": config.guardrails.register,
@@ -114,7 +116,11 @@ final class TonalWebSocket {
                 case .string(let text):
                     handleTextMessage(text)
                 case .data(let data):
-                    if let text = String(data: data, encoding: .utf8) {
+                    if data.count > 1, (data[data.startIndex] == 0x01 || data[data.startIndex] == 0x02) {
+                        let dir: StreamDirection = data[data.startIndex] == 0x02 ? .outgoing : .incoming
+                        let pcm = data.subdata(in: 1..<data.count)
+                        onBinaryAudio?(dir, pcm)
+                    } else if let text = String(data: data, encoding: .utf8) {
                         handleTextMessage(text)
                     }
                 @unknown default:

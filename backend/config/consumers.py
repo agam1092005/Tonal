@@ -62,6 +62,8 @@ class CallConsumer(AsyncWebsocketConsumer):
         self._pending_approval_granted = False
         self._pending_action_id = None
         self.hold_timeout_seconds = 30
+        self.binary_tts = False
+        self.direction = "incoming"
         self.authenticated = False
 
         await self.accept()
@@ -126,6 +128,7 @@ class CallConsumer(AsyncWebsocketConsumer):
         voice_gender = payload.get("voiceGender", "male")
         direction = payload.get("direction", "incoming")
         guardrail_overrides = payload.get("guardrails") or {}
+        self.binary_tts = bool(payload.get("binaryTts", False))
 
         self.user = user
         self.direction = direction
@@ -208,7 +211,7 @@ class CallConsumer(AsyncWebsocketConsumer):
                     }
                 )
 
-                if not stage["is_final"]:
+                if not stage["is_final"] and not stage.get("is_clause"):
                     continue
 
                 if stage.get("holds_active"):
@@ -248,7 +251,18 @@ class CallConsumer(AsyncWebsocketConsumer):
                         continue
 
                 # Non-blocking TTS dispatch so ASR/translation never waits for speech synthesis.
-                await self.tts_queue.put((stage["translatedText"], stage["timestamp"]))
+                tts_text = stage.get("ttsText")
+                if tts_text is None:
+                    tts_text = stage.get("translatedText")
+                if tts_text:
+                    await self.tts_queue.put(
+                        (
+                            tts_text,
+                            stage["timestamp"],
+                            stage.get("speed", 1.0),
+                            stage.get("style", 0.05),
+                        )
+                    )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -258,17 +272,39 @@ class CallConsumer(AsyncWebsocketConsumer):
             )
 
     async def _run_tts_loop(self):
+        direction_byte = b"\x02" if self.direction == "outgoing" else b"\x01"
         try:
             while True:
-                text, timestamp = await self.tts_queue.get()
-                payloads = await database_sync_to_async(
-                    lambda: list(self.pipeline.iter_tts_payloads(text, timestamp))
-                )()
-                for tts_payload in payloads:
+                text, timestamp, speed, style = await self.tts_queue.get()
+                if self.binary_tts:
                     try:
-                        await self._send_json(tts_payload)
-                    except Exception:
-                        return
+                        chunks = await database_sync_to_async(
+                            lambda: list(self.pipeline.iter_tts_chunks(text, speed=speed, style=style))
+                        )()
+                        for chunk in chunks:
+                            await self.send(bytes_data=direction_byte + chunk)
+                    except Exception as exc:
+                        logger.warning("Binary TTS streaming failed: %s", exc)
+                        try:
+                            await self._send_json(
+                                {
+                                    "type": "error",
+                                    "code": "tts_failed",
+                                    "message": "TTS temporarily unavailable; displaying text only.",
+                                    "retryable": True,
+                                }
+                            )
+                        except Exception:
+                            return
+                else:
+                    payloads = await database_sync_to_async(
+                        lambda: list(self.pipeline.iter_tts_payloads(text, timestamp, speed=speed, style=style))
+                    )()
+                    for tts_payload in payloads:
+                        try:
+                            await self._send_json(tts_payload)
+                        except Exception:
+                            return
         except asyncio.CancelledError:
             raise
 
