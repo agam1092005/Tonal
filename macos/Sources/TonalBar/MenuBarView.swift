@@ -357,26 +357,40 @@ struct MenuBarView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
-            // Primary Start / End button
-            Button {
-                if controller.isCallActive {
-                    controller.stopCall()
-                } else {
-                    isStarting = true
-                    Task {
-                        await controller.startCall()
-                        isStarting = false
+            // Primary Start / Mute / End controls
+            HStack(spacing: 8) {
+                if controller.isCallActive && controller.twoWayEnabled {
+                    Button {
+                        controller.isMicMuted.toggle()
+                    } label: {
+                        Text(controller.isMicMuted ? "Unmute mic" : "Mute mic")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
                     }
+                    .buttonStyle(.bordered)
                 }
-            } label: {
-                Text(controller.isCallActive ? "End call" : (isStarting ? "Starting…" : "Start Tonal"))
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
+
+                Button {
+                    if controller.isCallActive {
+                        controller.endCallGracefully()
+                    } else {
+                        isStarting = true
+                        Task {
+                            await controller.startCall()
+                            isStarting = false
+                        }
+                    }
+                } label: {
+                    Text(controller.isCallActive ? "End call" : (isStarting ? "Starting…" : "Start Tonal"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(controller.isCallActive ? Hallmark.danger : Hallmark.accent)
+                .disabled(isStarting)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(controller.isCallActive ? Hallmark.danger : Hallmark.accent)
-            .disabled(isStarting)
         }
         .padding(14)
     }

@@ -6,6 +6,7 @@ final class AppController: ObservableObject {
     @Published var isSignedIn: Bool = false
     @Published var userEmail: String = ""
     @Published var isCallActive: Bool = false
+    @Published var isMicMuted: Bool = false
     @Published var incomingStatus: ConnectionStatus = .disconnected
     @Published var outgoingStatus: ConnectionStatus = .disconnected
     @Published var errorMessage: String?
@@ -243,15 +244,16 @@ final class AppController: ObservableObject {
                 try await micCapture.start(
                     onPCMChunk: { [weak self] data in
                         guard let self else { return }
-                        // Gate outgoing mic while incoming TTS plays to prevent room echo on speakers.
-                        if self.incomingPlayer.isSpeaking { return }
+                        // Gate outgoing mic when user muted mic or while TTS plays to prevent echo.
+                        if self.isMicMuted || self.incomingPlayer.isSpeaking || self.outgoingPlayer.isSpeaking { return }
                         self.outgoingSocket.sendPCM(data)
                     },
                     onLevel: { [weak self] rms in
                         Task { @MainActor in
                             guard let self else { return }
-                            self.outgoingAudioLevel = self.incomingPlayer.isSpeaking ? 0 : rms
-                            if !self.incomingPlayer.isSpeaking && rms > 0.002 {
+                            let gated = self.isMicMuted || self.incomingPlayer.isSpeaking || self.outgoingPlayer.isSpeaking
+                            self.outgoingAudioLevel = gated ? 0 : rms
+                            if !gated && rms > 0.002 {
                                 self.sawNonSilentOutgoingAudio = true
                             }
                         }
@@ -267,6 +269,7 @@ final class AppController: ObservableObject {
 
     func stopCall() {
         isCallActive = false
+        isMicMuted = false
         incomingSocket.disconnect()
         outgoingSocket.disconnect()
         micCapture.stop()
@@ -285,6 +288,38 @@ final class AppController: ObservableObject {
         sawNonSilentOutgoingAudio = false
         Task {
             await systemCapture.stop()
+        }
+    }
+
+    /// Stops capturing new audio immediately but lets in-flight translations finish playing
+    /// before tearing down sockets and audio output.
+    func endCallGracefully() {
+        guard isCallActive else { return }
+        isCallActive = false
+        isMicMuted = false
+        micCapture.stop()
+        if #available(macOS 14.2, *), let tap = processTapBox as? CoreAudioProcessTap {
+            tap.stop()
+        }
+        processTapBox = nil
+        incomingAudioLevel = 0
+        outgoingAudioLevel = 0
+        Task {
+            await systemCapture.stop()
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            await MainActor.run {
+                if !self.isCallActive {
+                    self.incomingSocket.disconnect()
+                    self.outgoingSocket.disconnect()
+                    self.incomingPlayer.stop()
+                    self.outgoingPlayer.stop()
+                    self.incomingStatus = .disconnected
+                    self.outgoingStatus = .disconnected
+                    self.activeHold = nil
+                    self.sawNonSilentIncomingAudio = false
+                    self.sawNonSilentOutgoingAudio = false
+                }
+            }
         }
     }
 
