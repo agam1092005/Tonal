@@ -24,6 +24,8 @@ final class AppController: ObservableObject {
 
     @Published var transcripts: [TranscriptEntry] = []
     @Published var activeHold: HoldPrompt?
+    @Published var incomingAudioLevel: Float = 0
+    @Published var sawNonSilentIncomingAudio: Bool = false
 
     private let auth = AuthService()
     private let systemCapture = SystemAudioCapture()
@@ -119,6 +121,8 @@ final class AppController: ObservableObject {
         errorMessage = nil
         transcripts.removeAll()
         activeHold = nil
+        incomingAudioLevel = 0
+        sawNonSilentIncomingAudio = false
         persistPreferences()
         refreshAudioDevices()
 
@@ -171,9 +175,20 @@ final class AppController: ObservableObject {
         if muteOriginalAudio, #available(macOS 14.2, *) {
             do {
                 let tap = CoreAudioProcessTap()
-                try tap.start { [weak self] data in
-                    self?.incomingSocket.sendPCM(data)
-                }
+                try tap.start(
+                    onPCMChunk: { [weak self] data in
+                        self?.incomingSocket.sendPCM(data)
+                    },
+                    onLevel: { [weak self] rms in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            self.incomingAudioLevel = rms
+                            if rms > 0.002 {
+                                self.sawNonSilentIncomingAudio = true
+                            }
+                        }
+                    }
+                )
                 processTapBox = tap
                 usingMuteTap = true
             } catch {
@@ -246,6 +261,8 @@ final class AppController: ObservableObject {
         incomingStatus = .disconnected
         outgoingStatus = .disconnected
         activeHold = nil
+        incomingAudioLevel = 0
+        sawNonSilentIncomingAudio = false
         Task {
             await systemCapture.stop()
         }

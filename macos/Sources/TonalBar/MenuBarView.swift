@@ -326,6 +326,24 @@ struct MenuBarView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
+            // Live audio signal indicator during active call
+            if controller.isCallActive {
+                HStack(spacing: 8) {
+                    Text(controller.sawNonSilentIncomingAudio ? "Receiving call audio" : "Waiting for call audio…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(controller.sawNonSilentIncomingAudio ? Hallmark.okText : Hallmark.muted)
+                    Spacer()
+                    ProgressView(value: Double(min(1.0, controller.incomingAudioLevel * 12)))
+                        .frame(width: 72)
+                        .tint(Hallmark.accent)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Hallmark.surface)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Hallmark.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
             // Primary Start / End button
             Button {
                 if controller.isCallActive {

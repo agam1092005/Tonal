@@ -24,6 +24,8 @@
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Tonal AI captures your microphone to translate your voice in real time for the other participant.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Tonal AI captures and mutes original system call audio so you hear only the translated voice with zero echo.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Tonal AI captures system call audio (excluding its own voice) using ScreenCaptureKit for zero-echo live translation.</string>
     <key>NSAppTransportSecurity</key>

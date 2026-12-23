@@ -46,10 +46,13 @@ final class CoreAudioProcessTap {
     private var converter: AVAudioConverter?
     private var sourceFormat: AVAudioFormat?
     private var onPCMChunk: ((Data) -> Void)?
+    private var onLevel: ((Float) -> Void)?
+    private var lastLevelReport: CFAbsoluteTime = 0
 
-    func start(onPCMChunk: @escaping (Data) -> Void) throws {
+    func start(onPCMChunk: @escaping (Data) -> Void, onLevel: ((Float) -> Void)? = nil) throws {
         stop()
         self.onPCMChunk = onPCMChunk
+        self.onLevel = onLevel
 
         // 1. Resolve Tonal AI's own CoreAudio Process AudioObjectID so we exclude our TTS playback.
         let myProcessObject = try currentProcessAudioObjectID()
@@ -138,6 +141,7 @@ final class CoreAudioProcessTap {
         converter = nil
         sourceFormat = nil
         onPCMChunk = nil
+        onLevel = nil
     }
 
     deinit {
@@ -196,9 +200,24 @@ final class CoreAudioProcessTap {
             return
         }
 
-        let data = Data(bytes: channelData[0], count: Int(outputBuffer.frameLength) * 2)
+        let sampleCount = Int(outputBuffer.frameLength)
+        let data = Data(bytes: channelData[0], count: sampleCount * 2)
         if !data.isEmpty {
             callback(data)
+            if let onLevel {
+                let now = CFAbsoluteTimeGetCurrent()
+                if now - lastLevelReport >= 0.15 {
+                    lastLevelReport = now
+                    var sumSq: Float = 0
+                    let ptr = channelData[0]
+                    for i in 0..<sampleCount {
+                        let s = Float(ptr[i]) / 32768.0
+                        sumSq += s * s
+                    }
+                    let rms = sqrtf(sumSq / Float(max(1, sampleCount)))
+                    onLevel(rms)
+                }
+            }
         }
     }
 
