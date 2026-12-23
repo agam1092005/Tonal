@@ -93,9 +93,9 @@ class ASRService:
 
     async def _start_stream_transcription(self, audio_stream: AsyncGenerator[bytes, None]):
         """Start a real HTTP/2 AWS Transcribe streaming session using amazon-transcribe."""
-        from amazon_transcribe.client import TranscribeStreamingClient
-        from amazon_transcribe.handlers import TranscriptResultStreamHandler
-        from amazon_transcribe.model import TranscriptEvent
+        from amazon_transcribe.client import TranscribeStreamingClient  # type: ignore[import-not-found]
+        from amazon_transcribe.handlers import TranscriptResultStreamHandler  # type: ignore[import-not-found]
+        from amazon_transcribe.model import TranscriptEvent  # type: ignore[import-not-found]
 
         region = os.environ.get("AWS_REGION", "us-east-1")
         client = self._transcribe_client or TranscribeStreamingClient(region=region)
