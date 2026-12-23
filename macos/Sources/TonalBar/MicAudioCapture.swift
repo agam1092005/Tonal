@@ -1,4 +1,6 @@
 import AVFoundation
+import AudioToolbox
+import CoreAudio
 import Foundation
 
 /// Captures microphone audio via AVAudioEngine and converts to 16kHz mono Int16 PCM Data chunks.
@@ -34,6 +36,7 @@ final class MicAudioCapture {
     private var lastLevelReport: CFAbsoluteTime = 0
 
     func start(
+        inputDeviceID: AudioDeviceID? = nil,
         onPCMChunk: @escaping (Data) -> Void,
         onLevel: ((Float) -> Void)? = nil
     ) async throws {
@@ -45,6 +48,20 @@ final class MicAudioCapture {
         stop()
 
         let inputNode = engine.inputNode
+        // Lock capture to the real hardware mic so OS-level default-input switching to BlackHole
+        // never feeds BlackHole back into MicAudioCapture.
+        if let inputDeviceID, let audioUnit = inputNode.audioUnit {
+            var mutableID = inputDeviceID
+            AudioUnitSetProperty(
+                audioUnit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &mutableID,
+                UInt32(MemoryLayout<AudioDeviceID>.size)
+            )
+        }
+
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw MicError.invalidInputFormat

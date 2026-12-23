@@ -235,10 +235,16 @@ struct MenuBarView: View {
                     .onChange(of: controller.virtualOutputUID) { _ in controller.persistPreferences() }
 
                     if !controller.hasVirtualCableSelected {
-                        Text("Install BlackHole 2ch (`brew install --cask blackhole-2ch`) to send your translated voice into Meet/Zoom/Teams.")
+                        Text("Install BlackHole 2ch (`brew install --cask blackhole-2ch`) to route your translated voice across FaceTime, WhatsApp, Meet, Zoom, and Teams.")
                             .font(.system(size: 11))
                             .foregroundStyle(Hallmark.accent)
                             .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Toggle("Auto-switch Mac mic (works everywhere)", isOn: $controller.autoSwitchSystemMic)
+                            .font(.system(size: 11, weight: .medium))
+                            .toggleStyle(.checkbox)
+                            .disabled(controller.isCallActive)
+                            .onChange(of: controller.autoSwitchSystemMic) { _ in controller.persistPreferences() }
                     }
                 }
                 .padding(10)
@@ -449,6 +455,7 @@ struct MenuBarView: View {
 
             Button("Quit") {
                 controller.stopCall()
+                controller.restoreSystemMicIfNeeded()
                 NSApplication.shared.terminate(nil)
             }
             .font(.system(size: 11))

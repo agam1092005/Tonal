@@ -1,3 +1,4 @@
+import CoreAudio
 import Foundation
 import SwiftUI
 
@@ -15,6 +16,7 @@ final class AppController: ObservableObject {
     @Published var targetLang: LanguageOption = .hi
     @Published var voiceGender: VoiceGenderOption = .male
     @Published var twoWayEnabled: Bool = false
+    @Published var autoSwitchSystemMic: Bool = true
     @Published var muteOriginalAudio: Bool = true
     @Published var guardrails: GuardrailConfig = GuardrailConfig()
 
@@ -34,6 +36,7 @@ final class AppController: ObservableObject {
     private let systemCapture = SystemAudioCapture()
     private var processTapBox: AnyObject?
     private let micCapture = MicAudioCapture()
+    private var previousDefaultInputID: AudioDeviceID?
     private let incomingPlayer = PCMPlayer()
     private let outgoingPlayer = PCMPlayer()
     private let incomingSocket = TonalWebSocket()
@@ -44,6 +47,7 @@ final class AppController: ObservableObject {
         targetLang = auth.targetLang
         voiceGender = auth.voiceGender
         twoWayEnabled = auth.twoWayEnabled
+        autoSwitchSystemMic = auth.autoSwitchSystemMic
         muteOriginalAudio = auth.muteOriginalAudio
         guardrails = auth.guardrails
         apiBaseURL = auth.apiBaseURL
@@ -92,6 +96,7 @@ final class AppController: ObservableObject {
         auth.targetLang = targetLang
         auth.voiceGender = voiceGender
         auth.twoWayEnabled = twoWayEnabled
+        auth.autoSwitchSystemMic = autoSwitchSystemMic
         auth.muteOriginalAudio = muteOriginalAudio
         auth.guardrails = guardrails
         auth.virtualOutputUID = virtualOutputUID
@@ -227,6 +232,18 @@ final class AppController: ObservableObject {
         }
 
         if twoWayEnabled {
+            // Capture the real physical mic BEFORE switching macOS default input to BlackHole.
+            let currentDefault = AudioDeviceManager.defaultInputDeviceID()
+            let physicalMic = AudioDeviceManager.physicalInputDevice(preferredID: currentDefault)
+            let virtualInputID = AudioDeviceManager.inputDevices().first(where: { $0.uid == virtualOutputUID })?.deviceID
+
+            if autoSwitchSystemMic, let virtualInputID, let physicalMic {
+                if previousDefaultInputID == nil {
+                    previousDefaultInputID = physicalMic.deviceID
+                }
+                AudioDeviceManager.setDefaultInputDevice(virtualInputID)
+            }
+
             wireSocketCallbacks(socket: outgoingSocket, direction: .outgoing, player: outgoingPlayer)
             // Outgoing mic translates YOUR language (targetLang) into THEIR language (sourceLang).
             outgoingSocket.connect(config: .init(
@@ -242,6 +259,7 @@ final class AppController: ObservableObject {
 
             do {
                 try await micCapture.start(
+                    inputDeviceID: physicalMic?.deviceID,
                     onPCMChunk: { [weak self] data in
                         guard let self else { return }
                         // Gate outgoing mic when user muted mic or while TTS plays to prevent echo.
@@ -267,12 +285,19 @@ final class AppController: ObservableObject {
         }
     }
 
+    func restoreSystemMicIfNeeded() {
+        guard let previousID = previousDefaultInputID else { return }
+        AudioDeviceManager.setDefaultInputDevice(previousID)
+        previousDefaultInputID = nil
+    }
+
     func stopCall() {
         isCallActive = false
         isMicMuted = false
         incomingSocket.disconnect()
         outgoingSocket.disconnect()
         micCapture.stop()
+        restoreSystemMicIfNeeded()
         if #available(macOS 14.2, *), let tap = processTapBox as? CoreAudioProcessTap {
             tap.stop()
         }
@@ -313,6 +338,7 @@ final class AppController: ObservableObject {
                     self.outgoingSocket.disconnect()
                     self.incomingPlayer.stop()
                     self.outgoingPlayer.stop()
+                    self.restoreSystemMicIfNeeded()
                     self.incomingStatus = .disconnected
                     self.outgoingStatus = .disconnected
                     self.activeHold = nil
