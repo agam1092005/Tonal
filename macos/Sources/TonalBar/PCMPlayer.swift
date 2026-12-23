@@ -106,12 +106,12 @@ final class PCMPlayer {
                 memcpy(channelData[0], src, Int(frameCount) * 2)
             }
 
-            // Track scheduled playback end time (+450ms tail for room acoustics).
+            // Track scheduled playback end time (+750ms tail for room/device acoustic echo).
             let durationSeconds = Double(frameCount) / 16_000.0
             let now = CFAbsoluteTimeGetCurrent()
             self.stateLock.lock()
             let startAt = max(now, self.playbackBusyUntil)
-            self.playbackBusyUntil = startAt + durationSeconds + 0.45
+            self.playbackBusyUntil = startAt + durationSeconds + 0.75
             self.stateLock.unlock()
 
             self.playerNode.scheduleBuffer(buffer, completionHandler: nil)

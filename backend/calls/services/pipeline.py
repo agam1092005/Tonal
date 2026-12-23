@@ -46,6 +46,8 @@ class RealTimePipeline:
         self.guardrail_processor = guardrail_processor or GuardrailProcessor(user=user, call=call)
         tts_lang = TTS_LANGUAGE_MAP.get(target_lang, "en-US")
         self.tts_service = tts_service or TTSService(language_code=tts_lang, voice_gender=voice_gender)
+        self._recent_finals: dict[str, float] = {}
+        self._echo_dedup_window_s = 5.0
 
     def warmup(self) -> None:
         """Eagerly initialize Translate and TTS SDK clients to avoid first-turn cold-start latency."""
@@ -91,6 +93,29 @@ class RealTimePipeline:
                 "timestamp": timestamp,
                 "holds_active": False,
             }
+
+        # Suppress rapid echo loops (exact same final phrase within 5 seconds)
+        norm_key = " ".join(cleaned.lower().split())
+        now_mono = time.monotonic()
+        last_seen = self._recent_finals.get(norm_key)
+        if last_seen is not None and (now_mono - last_seen) < self._echo_dedup_window_s:
+            logger.info(
+                "Suppressed duplicate echo phrase (call=%s, delta=%.2fs)",
+                self.call.id if self.call else None,
+                now_mono - last_seen,
+            )
+            return {
+                "type": "transcription",
+                "text": original_text,
+                "confidence": confidence,
+                "is_final": False,
+                "timestamp": timestamp,
+                "holds_active": False,
+            }
+        self._recent_finals[norm_key] = now_mono
+        if len(self._recent_finals) > 50:
+            cutoff = now_mono - self._echo_dedup_window_s
+            self._recent_finals = {k: v for k, v in self._recent_finals.items() if v >= cutoff}
 
         # Stage 1: Translation
         t_start = time.monotonic()

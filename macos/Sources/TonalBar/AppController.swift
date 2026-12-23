@@ -177,13 +177,16 @@ final class AppController: ObservableObject {
                 let tap = CoreAudioProcessTap()
                 try tap.start(
                     onPCMChunk: { [weak self] data in
-                        self?.incomingSocket.sendPCM(data)
+                        guard let self else { return }
+                        // Never feed audio back into ASR while Tonal's own TTS is playing (+ tail).
+                        if self.incomingPlayer.isSpeaking { return }
+                        self.incomingSocket.sendPCM(data)
                     },
                     onLevel: { [weak self] rms in
                         Task { @MainActor in
                             guard let self else { return }
-                            self.incomingAudioLevel = rms
-                            if rms > 0.002 {
+                            self.incomingAudioLevel = self.incomingPlayer.isSpeaking ? 0 : rms
+                            if !self.incomingPlayer.isSpeaking && rms > 0.002 {
                                 self.sawNonSilentIncomingAudio = true
                             }
                         }
