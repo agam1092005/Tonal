@@ -54,7 +54,10 @@ class CallConsumer(AsyncWebsocketConsumer):
         self.pipeline = None
         self.asr_service = None
         self.audio_buffer = asyncio.Queue()
+        self.tts_queue = asyncio.Queue()
         self.pipeline_task = None
+        self.tts_task = None
+        self.warmup_task = None
         self._pending_approval_event = None
         self._pending_approval_granted = False
         self._pending_action_id = None
@@ -64,12 +67,13 @@ class CallConsumer(AsyncWebsocketConsumer):
         await self.accept()
 
     async def disconnect(self, close_code):
-        if self.pipeline_task and not self.pipeline_task.done():
-            self.pipeline_task.cancel()
-            try:
-                await self.pipeline_task
-            except asyncio.CancelledError:
-                pass
+        for task in (self.pipeline_task, self.tts_task, self.warmup_task):
+            if task and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         if self.call and self.call.status == "active":
             await self._mark_call_ended()
 
@@ -134,6 +138,9 @@ class CallConsumer(AsyncWebsocketConsumer):
         await self._send_json(
             {"type": "ready", "callId": str(self.call.id), "direction": direction, "status": "connected"}
         )
+        # Warm AWS Translate & GCP TTS clients in parallel so turn 1 has zero cold-start penalty.
+        self.warmup_task = asyncio.create_task(database_sync_to_async(self.pipeline.warmup)())
+        self.tts_task = asyncio.create_task(self._run_tts_loop())
         self.pipeline_task = asyncio.create_task(self._run_pipeline_loop())
 
     async def _handle_guardrail_approval(self, payload: dict):
@@ -151,18 +158,22 @@ class CallConsumer(AsyncWebsocketConsumer):
         if not self.authenticated:
             await self.close()
             return
-        if self.pipeline_task and not self.pipeline_task.done():
-            self.pipeline_task.cancel()
+        for task in (self.pipeline_task, self.tts_task, self.warmup_task):
+            if task and not task.done():
+                task.cancel()
         summary = await self._mark_call_ended()
-        await self._send_json(
-            {
-                "type": "call_ended",
-                "callId": str(self.call.id),
-                "transcriptCount": summary["transcript_count"],
-                "totalDuration": summary["total_duration"],
-            }
-        )
-        await self.close()
+        try:
+            await self._send_json(
+                {
+                    "type": "call_ended",
+                    "callId": str(self.call.id),
+                    "transcriptCount": summary["transcript_count"],
+                    "totalDuration": summary["total_duration"],
+                }
+            )
+            await self.close()
+        except Exception:
+            pass
 
     async def _run_pipeline_loop(self):
         async def audio_stream_gen():
@@ -236,11 +247,8 @@ class CallConsumer(AsyncWebsocketConsumer):
                     if not self._pending_approval_granted:
                         continue
 
-                tts_payload = await database_sync_to_async(self.pipeline.synthesize_tts_payload)(
-                    stage["translatedText"],
-                    stage["timestamp"],
-                )
-                await self._send_json(tts_payload)
+                # Non-blocking TTS dispatch so ASR/translation never waits for speech synthesis.
+                await self.tts_queue.put((stage["translatedText"], stage["timestamp"]))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -248,6 +256,18 @@ class CallConsumer(AsyncWebsocketConsumer):
             await self._send_json(
                 {"type": "error", "code": "pipeline_error", "message": "Live pipeline error", "retryable": True}
             )
+
+    async def _run_tts_loop(self):
+        try:
+            while True:
+                text, timestamp = await self.tts_queue.get()
+                tts_payload = await database_sync_to_async(self.pipeline.synthesize_tts_payload)(text, timestamp)
+                try:
+                    await self._send_json(tts_payload)
+                except Exception:
+                    return
+        except asyncio.CancelledError:
+            raise
 
     async def _send_json(self, data: dict):
         await self.send(text_data=json.dumps(data))

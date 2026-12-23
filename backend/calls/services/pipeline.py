@@ -47,6 +47,17 @@ class RealTimePipeline:
         tts_lang = TTS_LANGUAGE_MAP.get(target_lang, "en-US")
         self.tts_service = tts_service or TTSService(language_code=tts_lang, voice_gender=voice_gender)
 
+    def warmup(self) -> None:
+        """Eagerly initialize Translate and TTS SDK clients to avoid first-turn cold-start latency."""
+        try:
+            _ = self.translation_service.translate_client
+        except Exception as exc:
+            logger.debug("Translate client warmup skipped: %s", exc)
+        try:
+            _ = self.tts_service.client
+        except Exception as exc:
+            logger.debug("TTS client warmup skipped: %s", exc)
+
     def process_transcript(self, asr_result: dict, target_register: str = "formal") -> dict:
         """Process a single ASR result through translation and guardrails.
 

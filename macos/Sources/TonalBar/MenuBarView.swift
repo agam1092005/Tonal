@@ -201,6 +201,12 @@ struct MenuBarView: View {
                     .onChange(of: controller.twoWayEnabled) { _ in controller.persistPreferences() }
             }
 
+            Toggle("Mute original audio (hear only translation)", isOn: $controller.muteOriginalAudio)
+                .font(.system(size: 12, weight: .medium))
+                .toggleStyle(.checkbox)
+                .disabled(controller.isCallActive)
+                .onChange(of: controller.muteOriginalAudio) { _ in controller.persistPreferences() }
+
             // Virtual cable picker when two-way is enabled
             if controller.twoWayEnabled {
                 VStack(alignment: .leading, spacing: 6) {

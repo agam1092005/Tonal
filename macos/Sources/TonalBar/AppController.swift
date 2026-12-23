@@ -14,6 +14,7 @@ final class AppController: ObservableObject {
     @Published var targetLang: LanguageOption = .hi
     @Published var voiceGender: VoiceGenderOption = .male
     @Published var twoWayEnabled: Bool = false
+    @Published var muteOriginalAudio: Bool = true
     @Published var guardrails: GuardrailConfig = GuardrailConfig()
 
     @Published var outputDevices: [AudioOutputDevice] = []
@@ -26,6 +27,7 @@ final class AppController: ObservableObject {
 
     private let auth = AuthService()
     private let systemCapture = SystemAudioCapture()
+    private var processTapBox: AnyObject?
     private let micCapture = MicAudioCapture()
     private let incomingPlayer = PCMPlayer()
     private let outgoingPlayer = PCMPlayer()
@@ -37,6 +39,7 @@ final class AppController: ObservableObject {
         targetLang = auth.targetLang
         voiceGender = auth.voiceGender
         twoWayEnabled = auth.twoWayEnabled
+        muteOriginalAudio = auth.muteOriginalAudio
         guardrails = auth.guardrails
         apiBaseURL = auth.apiBaseURL
         wsBaseURL = auth.wsBaseURL
@@ -84,6 +87,7 @@ final class AppController: ObservableObject {
         auth.targetLang = targetLang
         auth.voiceGender = voiceGender
         auth.twoWayEnabled = twoWayEnabled
+        auth.muteOriginalAudio = muteOriginalAudio
         auth.guardrails = guardrails
         auth.virtualOutputUID = virtualOutputUID
         auth.apiBaseURL = apiBaseURL
@@ -163,21 +167,40 @@ final class AppController: ObservableObject {
             guardrails: guardrails
         ))
 
-        do {
-            try await systemCapture.start(
-                onPCMChunk: { [weak self] data in
+        var usingMuteTap = false
+        if muteOriginalAudio, #available(macOS 14.2, *) {
+            do {
+                let tap = CoreAudioProcessTap()
+                try tap.start { [weak self] data in
                     self?.incomingSocket.sendPCM(data)
-                },
-                onError: { [weak self] err in
-                    Task { @MainActor in
-                        self?.errorMessage = err.localizedDescription
-                    }
                 }
-            )
-        } catch {
-            stopCall()
-            errorMessage = error.localizedDescription
-            return
+                processTapBox = tap
+                usingMuteTap = true
+            } catch {
+                // Fall back to ScreenCaptureKit if CoreAudio tap isn't permitted yet.
+                errorMessage = "Original-audio mute unavailable (\(error.localizedDescription)). Falling back to ScreenCaptureKit."
+            }
+        }
+
+        if !usingMuteTap {
+            do {
+                try await systemCapture.start(
+                    onPCMChunk: { [weak self] data in
+                        guard let self else { return }
+                        if self.incomingPlayer.isSpeaking { return }
+                        self.incomingSocket.sendPCM(data)
+                    },
+                    onError: { [weak self] err in
+                        Task { @MainActor in
+                            self?.errorMessage = err.localizedDescription
+                        }
+                    }
+                )
+            } catch {
+                stopCall()
+                errorMessage = error.localizedDescription
+                return
+            }
         }
 
         if twoWayEnabled {
@@ -196,7 +219,10 @@ final class AppController: ObservableObject {
 
             do {
                 try await micCapture.start { [weak self] data in
-                    self?.outgoingSocket.sendPCM(data)
+                    guard let self else { return }
+                    // Gate outgoing mic while incoming TTS plays to prevent room echo on speakers.
+                    if self.incomingPlayer.isSpeaking { return }
+                    self.outgoingSocket.sendPCM(data)
                 }
             } catch {
                 outgoingSocket.disconnect()
@@ -211,6 +237,10 @@ final class AppController: ObservableObject {
         incomingSocket.disconnect()
         outgoingSocket.disconnect()
         micCapture.stop()
+        if #available(macOS 14.2, *), let tap = processTapBox as? CoreAudioProcessTap {
+            tap.stop()
+        }
+        processTapBox = nil
         incomingPlayer.stop()
         outgoingPlayer.stop()
         incomingStatus = .disconnected

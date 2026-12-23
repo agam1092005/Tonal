@@ -33,9 +33,19 @@ final class PCMPlayer {
         interleaved: true
     )!
     private let queue = DispatchQueue(label: "ai.tonal.pcm-player")
+    private let stateLock = NSLock()
+    private var playbackBusyUntil: CFAbsoluteTime = 0
     private var isConfigured = false
     private var isRunning = false
     private var configuredDeviceUID: String?
+
+    /// Returns true while TTS audio is actively playing or within the room-reverb tail window.
+    /// Used to gate outgoing mic capture so speaker playback never echoes back into ASR.
+    var isSpeaking: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return CFAbsoluteTimeGetCurrent() < playbackBusyUntil
+    }
 
     func configure(outputDeviceUID: String?) throws {
         try queue.sync {
@@ -96,6 +106,14 @@ final class PCMPlayer {
                 memcpy(channelData[0], src, Int(frameCount) * 2)
             }
 
+            // Track scheduled playback end time (+450ms tail for room acoustics).
+            let durationSeconds = Double(frameCount) / 16_000.0
+            let now = CFAbsoluteTimeGetCurrent()
+            self.stateLock.lock()
+            let startAt = max(now, self.playbackBusyUntil)
+            self.playbackBusyUntil = startAt + durationSeconds + 0.45
+            self.stateLock.unlock()
+
             self.playerNode.scheduleBuffer(buffer, completionHandler: nil)
             if !self.playerNode.isPlaying {
                 self.playerNode.play()
@@ -109,6 +127,9 @@ final class PCMPlayer {
             engine.stop()
             isRunning = false
         }
+        stateLock.lock()
+        playbackBusyUntil = 0
+        stateLock.unlock()
     }
 
     private func startEngineLocked() throws {

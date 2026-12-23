@@ -100,11 +100,20 @@ class ASRService:
         region = os.environ.get("AWS_REGION", "us-east-1")
         client = self._transcribe_client or TranscribeStreamingClient(region=region)
 
-        stream = await client.start_stream_transcription(
-            language_code=self.language_code,
-            media_sample_rate_hz=self.sample_rate,
-            media_encoding="pcm",
-        )
+        try:
+            stream = await client.start_stream_transcription(
+                language_code=self.language_code,
+                media_sample_rate_hz=self.sample_rate,
+                media_encoding="pcm",
+                enable_partial_results_stabilization=True,
+                partial_results_stability="high",
+            )
+        except TypeError:
+            stream = await client.start_stream_transcription(
+                language_code=self.language_code,
+                media_sample_rate_hz=self.sample_rate,
+                media_encoding="pcm",
+            )
 
         event_queue: asyncio.Queue = asyncio.Queue()
 
