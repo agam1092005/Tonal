@@ -161,12 +161,29 @@ class VoiceSampleView(APIView):
         # Update VoiceProfile
         voice_profile, created = VoiceProfile.objects.get_or_create(user=request.user)
         voice_profile.audio_sample_path = file_path
+
+        # Create ElevenLabs Instant Voice Clone (129 languages) when API key is configured
+        from calls.services.tts import clone_voice_elevenlabs
+
+        cloned_voice_id = clone_voice_elevenlabs(
+            name=f"tonal-user-{request.user.id}",
+            audio_path=file_path,
+        )
+        if cloned_voice_id:
+            voice_profile.elevenlabs_voice_id = cloned_voice_id
         voice_profile.save()
 
         # Enqueue Celery task for embedding extraction
         extract_voice_embedding.delay(request.user.id, file_path)
 
-        return Response({"status": "uploaded", "path": file_path}, status=status.HTTP_200_OK)
+        return Response(
+            {
+                "status": "uploaded",
+                "path": file_path,
+                "voice_id": voice_profile.elevenlabs_voice_id,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class TranslationView(APIView):

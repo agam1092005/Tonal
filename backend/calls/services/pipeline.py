@@ -45,7 +45,19 @@ class RealTimePipeline:
         self.translation_service = translation_service or TranslationService(source_lang, target_lang)
         self.guardrail_processor = guardrail_processor or GuardrailProcessor(user=user, call=call)
         tts_lang = TTS_LANGUAGE_MAP.get(target_lang, "en-US")
-        self.tts_service = tts_service or TTSService(language_code=tts_lang, voice_gender=voice_gender)
+        cloned_voice_id = None
+        if user is not None:
+            try:
+                voice_profile = getattr(user, "voiceprofile", None)
+                if voice_profile is not None:
+                    cloned_voice_id = getattr(voice_profile, "elevenlabs_voice_id", None)
+            except Exception:
+                cloned_voice_id = None
+        self.tts_service = tts_service or TTSService(
+            language_code=tts_lang,
+            voice_gender=voice_gender,
+            voice_id=cloned_voice_id,
+        )
         self._recent_finals: dict[str, float] = {}
         self._echo_dedup_window_s = 5.0
 
@@ -56,7 +68,7 @@ class RealTimePipeline:
         except Exception as exc:
             logger.debug("Translate client warmup skipped: %s", exc)
         try:
-            _ = self.tts_service.client
+            self.tts_service.warmup()
         except Exception as exc:
             logger.debug("TTS client warmup skipped: %s", exc)
 
@@ -171,6 +183,32 @@ class RealTimePipeline:
                 "total_ms": total_ms,
             },
         }
+
+    def iter_tts_payloads(self, text: str, timestamp: Optional[float] = None):
+        """Stream synthesized PCM16 chunks as WebSocket payloads for minimum time-to-first-audio."""
+        start = time.monotonic()
+        user_id = self.user.id if self.user else None
+        ts = timestamp or time.time()
+        try:
+            for chunk in self.tts_service.synthesize_streaming(text, user_id=user_id):
+                if not chunk:
+                    continue
+                yield {
+                    "type": "tts",
+                    "direction": self.direction,
+                    "audio": base64.b64encode(chunk).decode("ascii"),
+                    "timestamp": ts,
+                    "isComplete": False,
+                    "tts_ms": round((time.monotonic() - start) * 1000, 2),
+                }
+        except Exception as exc:
+            logger.warning("TTS streaming failed in pipeline, skipping audio output: %s", exc)
+            yield {
+                "type": "error",
+                "code": "tts_failed",
+                "message": "TTS temporarily unavailable; displaying text only.",
+                "retryable": True,
+            }
 
     def synthesize_tts_payload(self, text: str, timestamp: Optional[float] = None) -> dict:
         """Synthesize speech and return a WebSocket-ready base64 payload (or error metadata)."""

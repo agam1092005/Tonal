@@ -261,11 +261,14 @@ class CallConsumer(AsyncWebsocketConsumer):
         try:
             while True:
                 text, timestamp = await self.tts_queue.get()
-                tts_payload = await database_sync_to_async(self.pipeline.synthesize_tts_payload)(text, timestamp)
-                try:
-                    await self._send_json(tts_payload)
-                except Exception:
-                    return
+                payloads = await database_sync_to_async(
+                    lambda: list(self.pipeline.iter_tts_payloads(text, timestamp))
+                )()
+                for tts_payload in payloads:
+                    try:
+                        await self._send_json(tts_payload)
+                    except Exception:
+                        return
         except asyncio.CancelledError:
             raise
 

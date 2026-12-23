@@ -39,6 +39,7 @@ class VoiceProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     embedding_vector = models.JSONField(null=True, blank=True)
     audio_sample_path = models.CharField(max_length=255, null=True, blank=True)
+    elevenlabs_voice_id = models.CharField(max_length=128, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
